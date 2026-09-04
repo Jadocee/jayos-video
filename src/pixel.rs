@@ -7,7 +7,7 @@
 //! effect is expressible in it. It is also wrong here, twice over.
 //!
 //! First, because of what the effects actually are. The list this crate
-//! implements is brightness, contrast, gamma, saturation, temperature, blur,
+//! implements is brightness, contrast, gamma, saturation, tint, blur,
 //! pixelate, mirror, flip, crop. In Y'CbCr:
 //!
 //!   * brightness, contrast and gamma touch the Y plane and nothing else --
@@ -17,7 +17,7 @@
 //!   * SATURATION IS A SCALE OF Cb AND Cr AROUND 128. That is the definition of
 //!     the colour-difference planes. In RGB the same effect is a matrix
 //!     multiply per pixel with a luma weight vector.
-//!   * temperature is an offset on Cb and Cr, for the same reason.
+//!   * tint is an offset on Cb and Cr, for the same reason.
 //!   * blur, pixelate, mirror, flip and crop are per-plane and do not care.
 //!
 //! So the format that supposedly needs converting to for colour work is the

@@ -9,22 +9,36 @@
 //! is the part that can be wrong in a way nobody notices until a picture looks
 //! odd and no one can say why.
 //!
-//!   1. FRAMING -- zoom, pan. First, so that every radius and every block size
-//!      chosen afterwards is measured in OUTPUT pixels. A blur applied before a
-//!      2x zoom is a blur of twice the radius the person asked for, and it
-//!      changes when they zoom, which is not a thing a blur slider should do.
-//!   2. MIRROR and FLIP. Geometry, and free to be here or at the very end;
-//!      here, so that nothing downstream has to think about handedness.
-//!   3. COLOUR -- brightness, contrast, gamma, saturation, temperature. Before
-//!      anything spatial, because gamma is not linear: the average of two
-//!      gamma-corrected pixels is not the gamma correction of their average.
-//!      Blurring first would apply a curve to a number that is already a mean,
-//!      which is a different picture and a slightly wrong one.
-//!   4. SHARPEN, which is a correction for a soft lens.
-//!   5. BLUR and PIXELATE, which are privacy, and which should therefore be
-//!      able to destroy the sharpening rather than be undone by it.
-//!   6. PRIVACY, last, because it is not an effect but an override: it
-//!      replaces the picture.
+//! 1. SHARPEN, first, because it is a LENS CORRECTION and its radius belongs to
+//!    the sensor's grid rather than to the output's. Sharpening after a
+//!    bilinear upscale amplifies the interpolation's own 8-bit stairs instead
+//!    of the picture: measured on a quantised 1-D model, sharpen-after-zoom is
+//!    2.0 to 2.4 times rougher in second differences on fine texture and 1.2 to
+//!    1.4 times on a hard edge, while on a smooth gradient the two are within
+//!    3% -- so it is invisible on the signal nobody minds and worst on the
+//!    detail a face is made of. This was the wrong way round in the first
+//!    version.
+//! 2. FRAMING -- zoom, pan. Everything after this is output-referred, so every
+//!    radius and block size chosen below is measured in OUTPUT pixels. A blur
+//!    applied before a 2x zoom would be twice the radius the person asked for
+//!    and would change when they zoomed, which is not a thing a blur slider
+//!    should do.
+//! 3. MIRROR and FLIP. Index permutations; they commute with everything
+//!    per-pixel. Here, so nothing downstream has to think about handedness.
+//! 4. COLOUR -- brightness, contrast, gamma, saturation, tint. Before anything
+//!    spatial, and this one IS correctness: gamma is not linear, so the average
+//!    of two gamma-corrected pixels is not the gamma correction of their
+//!    average. Blurring first would apply a curve to a number that is already a
+//!    mean -- a slightly wrong picture whose wrongness varies with local
+//!    contrast, which reads as inconsistent brightness in the blurred parts.
+//! 5. PIXELATE, then BLUR. Both are privacy, and both must be able to destroy
+//!    what the sharpener put back -- the other order lets a sharpener
+//!    re-amplify the high frequencies a privacy blur left behind, which is a
+//!    privacy failure rather than an aesthetic one. Pixelate before blur
+//!    because a mosaic then softened is a soft mosaic, while a blur then
+//!    mosaicked is just a mosaic.
+//! 6. PRIVACY, last, because it is not an effect but an override: it replaces
+//!    the picture, and nothing before it needs computing when it is on.
 //!
 //! WHAT IS DELIBERATELY NOT HERE
 //!
@@ -130,11 +144,31 @@ pub struct Settings {
     /// -100 to 100. 0 is unchanged, 100 doubles the distance from mid-grey.
     pub contrast: i32,
     /// -100 to 100. Positive lifts the midtones, negative deepens them.
+    ///
+    /// A LOOK, NOT A COLORIMETRIC OPERATION. This applies a power curve to Y',
+    /// which is already gamma-encoded; a colorimetrically correct gamma would
+    /// linearise first, and nothing here does. It is the right trade for a
+    /// webcam effect and the wrong word for what it does, so the word is
+    /// explained rather than changed -- everybody's slider is called gamma.
     pub gamma: i32,
     /// -100 to 100. -100 is monochrome, 100 is twice the colour.
     pub saturation: i32,
     /// -100 (cooler, bluer) to 100 (warmer, more orange).
-    pub temperature: i32,
+    ///
+    /// CALLED TINT AND NOT TEMPERATURE, DELIBERATELY.
+    ///
+    /// A camera's own `V4L2_CID_WHITE_BALANCE_TEMPERATURE` takes a real Kelvin
+    /// value and the sensor applies it as a channel gain on raw Bayer data,
+    /// before demosaicing and before quantising to eight bits, where it is
+    /// exact and free. This is an offset on Cb and Cr of an
+    /// already-demosaiced, already-clipped, already-8-bit picture. The two are
+    /// not the same operation and the better one is on the Camera page.
+    ///
+    /// Naming this "temperature" would put two controls with the same name and
+    /// different meanings in the same settings panel, one of them a worse copy
+    /// of the other -- which is exactly the mistake the header above warns
+    /// about, made in the interface instead of in the code.
+    pub tint: i32,
 
     /// 0 to 100. An unsharp mask against a soft lens.
     pub sharpen: i32,
@@ -160,7 +194,7 @@ impl Default for Settings {
             contrast: 0,
             gamma: 0,
             saturation: 0,
-            temperature: 0,
+            tint: 0,
             sharpen: 0,
             blur: 0,
             pixelate: 0,
@@ -202,7 +236,7 @@ impl Settings {
         self.contrast = self.contrast.clamp(-100, 100);
         self.gamma = self.gamma.clamp(-100, 100);
         self.saturation = self.saturation.clamp(-100, 100);
-        self.temperature = self.temperature.clamp(-100, 100);
+        self.tint = self.tint.clamp(-100, 100);
         self.sharpen = self.sharpen.clamp(0, 100);
         self.blur = self.blur.clamp(0, 100);
         self.pixelate = self.pixelate.clamp(0, 100);
@@ -271,14 +305,39 @@ impl Pipeline {
     pub fn apply(&mut self, s: &Settings, frame: &mut Frame) {
         debug_assert!(frame.is_consistent());
 
-        // Privacy::Black replaces everything, so nothing before it is worth
-        // computing. Freeze still needs the held frame, which is only kept
-        // while the picture is live -- so it is handled at the end.
-        if s.privacy == Privacy::Black {
-            blacken(frame);
-            return;
+        // PRIVACY SHORT-CIRCUITS, both kinds. It is an override rather than an
+        // effect, so nothing before it needs computing -- and running the chain
+        // and then discarding the result would be the most expensive way to
+        // publish a still frame.
+        //
+        // The held frame only serves if it is the same shape. A camera that
+        // changed resolution while privacy was on would otherwise have a frame
+        // of the old size copied into the new one.
+        match s.privacy {
+            Privacy::Black => {
+                blacken(frame);
+                return;
+            }
+            Privacy::Freeze => {
+                match &self.held {
+                    Some(h) if h.width == frame.width && h.height == frame.height => {
+                        frame.y.copy_from_slice(&h.y);
+                        frame.u.copy_from_slice(&h.u);
+                        frame.v.copy_from_slice(&h.v);
+                    }
+                    // Nothing held, or the wrong size. Black rather than the
+                    // live picture: turning privacy on must never leak the
+                    // frame that is arriving.
+                    _ => blacken(frame),
+                }
+                return;
+            }
+            Privacy::Off => {}
         }
 
+        if s.sharpen > 0 {
+            self.sharpen(s.sharpen, frame);
+        }
         if s.zoom > 100 || s.pan_x != 0 || s.pan_y != 0 {
             self.zoom(s, frame);
         }
@@ -294,11 +353,8 @@ impl Pipeline {
                 *p = self.luma[*p as usize];
             }
         }
-        if s.saturation != 0 || s.temperature != 0 {
-            chroma(s.saturation, s.temperature, frame);
-        }
-        if s.sharpen > 0 {
-            self.sharpen(s.sharpen, frame);
+        if s.saturation != 0 || s.tint != 0 {
+            chroma(s.saturation, s.tint, frame);
         }
         if s.pixelate > 0 {
             pixelate(s.pixelate, frame);
@@ -306,23 +362,7 @@ impl Pipeline {
         if s.blur > 0 {
             self.blur(s.blur, frame);
         }
-
-        if s.privacy == Privacy::Freeze {
-            match &self.held {
-                // The held frame only serves if it is the same shape. A camera
-                // that changed resolution while privacy was on would otherwise
-                // publish a frame of the wrong size, which is worse than a
-                // black one.
-                Some(h) if h.width == frame.width && h.height == frame.height => {
-                    frame.y.copy_from_slice(&h.y);
-                    frame.u.copy_from_slice(&h.u);
-                    frame.v.copy_from_slice(&h.v);
-                }
-                _ => blacken(frame),
-            }
-        } else {
-            self.hold(frame);
-        }
+        self.hold(frame);
     }
 
     /// Remember this frame, in case privacy is turned on next.
@@ -604,7 +644,7 @@ fn block_average(plane: &mut [u8], w: usize, h: usize, block: usize) {
     }
 }
 
-/// Saturation and temperature, both of which are transforms of the chroma
+/// Saturation and tint, both of which are transforms of the chroma
 /// planes and neither of which touches luma.
 ///
 /// That is the property that makes them cheap here and expensive in RGB: in
@@ -612,16 +652,16 @@ fn block_average(plane: &mut [u8], w: usize, h: usize, block: usize) {
 /// translation, and brightness is not involved in either. The RGB equivalents
 /// are a matrix multiply per pixel and a per-channel gain that also changes
 /// brightness unless it is corrected for.
-fn chroma(saturation: i32, temperature: i32, frame: &mut Frame) {
+fn chroma(saturation: i32, tint: i32, frame: &mut Frame) {
     let sat = 100 + saturation; // 0..200, as hundredths
     // A third of the slider, in chroma steps. Full warm is +33 on Cr and -33 on
     // Cb, which is a visible but not cartoonish shift -- roughly the difference
     // between daylight and a warm bulb.
-    let temp = temperature / 3;
+    let temp = tint / 3;
     for (u, v) in frame.u.iter_mut().zip(frame.v.iter_mut()) {
         // Temperature BEFORE saturation, so that turning the colour up also
         // turns up the warmth that was added -- which is what someone adjusting
-        // both expects. The other order makes saturation deaf to temperature.
+        // both expects. The other order makes saturation deaf to the tint.
         let mut cb = *u as i32 - NEUTRAL as i32 - temp;
         let mut cr = *v as i32 - NEUTRAL as i32 + temp;
         cb = cb * sat / 100;

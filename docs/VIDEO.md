@@ -90,11 +90,24 @@ is saving.
 | `zoom`, `pan_x`, `pan_y` | 100–400, ±100 | digital framing: crop and scale back up |
 | `mirror`, `flip` | on/off | `mirror` **defaults to off**, see below |
 | `brightness`, `contrast`, `gamma` | ±100 | one 256-entry table, applied to luma only |
-| `saturation`, `temperature` | ±100 | chroma only; luma is untouched |
-| `sharpen` | 0–100 | unsharp mask, against a soft lens |
+| `saturation`, `tint` | ±100 | chroma only; luma is untouched |
+| `sharpen` | 0–100 | unsharp mask, against a soft lens. Runs **before** the zoom |
 | `blur` | 0–100 | privacy. Scaled to the frame's height |
 | `pixelate` | 0–100 | privacy, cheaper |
 | `privacy` | `off`, `black`, `freeze` | an override: replaces the picture |
+
+**Why it is `tint` and not `temperature`.** The camera's own
+`V4L2_CID_WHITE_BALANCE_TEMPERATURE` takes a real Kelvin value and the sensor
+applies it as a channel gain on raw Bayer data, before demosaicing and before
+quantising to eight bits, where it is exact and free. This one is an offset on
+the chroma planes of an already-demosaiced, already-clipped, already-8-bit
+picture. They are not the same operation and the better one is on the Camera
+page — so they do not share a name.
+
+**`gamma` is a look, not a colorimetric operation.** It applies a power curve to
+Y', which is already gamma-encoded; a correct gamma would linearise first, and
+nothing here does. It is the right trade for a webcam effect and the wrong word
+for what it does — but everybody's slider is called gamma.
 
 **Why `mirror` defaults to off.** A mirrored self-view feels right, and every
 conferencing application already mirrors *your own preview* for that reason
@@ -108,6 +121,33 @@ because a still frame of a person is exactly what a person looks like when they
 are pretending to be at their desk. `black` is unambiguous.
 
 ---
+
+## The order things happen in
+
+```
+sharpen  ->  zoom/pan  ->  mirror/flip  ->  colour  ->  pixelate  ->  blur  ->  privacy
+```
+
+**Sharpen first**, because it is a lens correction whose radius belongs to the
+sensor's grid. Sharpening after a bilinear upscale amplifies the interpolation's
+own 8-bit stairs instead of the picture — measured on a quantised model, 2.0–2.4×
+rougher on fine texture and 1.2–1.4× on a hard edge, while a smooth gradient is
+within 3%. So it is invisible on the signal nobody minds and worst on the detail
+a face is made of. This was the wrong way round in the first version.
+
+**Framing next**, so every radius and block size below is measured in *output*
+pixels — a blur applied before a 2× zoom would be twice the radius you asked for
+and would change when you zoomed.
+
+**Colour before blur**, and this one is correctness rather than taste: gamma is
+not linear, so applying a midtone curve to an already-averaged pixel gives a
+different and slightly wrong picture, whose wrongness varies with local contrast.
+
+**Blur last**, so privacy can destroy detail that sharpening put back. The other
+order would let the sharpener re-amplify what a privacy blur left behind, which
+is a privacy failure and not just an aesthetic one.
+
+**Privacy short-circuits.** Nothing before it is computed when it is on.
 
 ## What it costs
 

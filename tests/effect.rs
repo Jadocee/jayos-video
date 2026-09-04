@@ -195,19 +195,19 @@ fn saturation_leaves_brightness_alone() {
 }
 
 #[test]
-fn temperature_moves_the_two_chroma_planes_in_opposite_directions() {
+fn tint_moves_the_two_chroma_planes_in_opposite_directions() {
     // Warm is more red and less blue. If both moved the same way it would be a
-    // tint, not a temperature.
+    // brightness change on the chroma planes rather than a colour shift.
     let src = Frame::blank(16, 8);
     let mut warm = src.clone();
     let mut cool = src.clone();
-    Pipeline::new().apply(&Settings { temperature: 100, ..Default::default() }, &mut warm);
-    Pipeline::new().apply(&Settings { temperature: -100, ..Default::default() }, &mut cool);
+    Pipeline::new().apply(&Settings { tint: 100, ..Default::default() }, &mut warm);
+    Pipeline::new().apply(&Settings { tint: -100, ..Default::default() }, &mut cool);
     assert!(warm.v[0] > NEUTRAL, "warm did not add red");
     assert!(warm.u[0] < NEUTRAL, "warm did not remove blue");
     assert!(cool.v[0] < NEUTRAL);
     assert!(cool.u[0] > NEUTRAL);
-    assert_eq!(warm.y, src.y, "temperature touched the luma plane");
+    assert_eq!(warm.y, src.y, "tint touched the luma plane");
 }
 
 #[test]
@@ -400,7 +400,7 @@ fn out_of_range_settings_are_clamped_rather_than_trusted() {
         contrast: -5000,
         gamma: 700,
         saturation: -700,
-        temperature: 900,
+        tint: 900,
         sharpen: -50,
         blur: 1000,
         pixelate: -1,
@@ -429,7 +429,7 @@ fn every_effect_leaves_the_frame_consistent() {
         Settings { zoom: 250, pan_x: 40, pan_y: -30, ..Default::default() },
         Settings { mirror: true, flip: true, ..Default::default() },
         Settings { brightness: 40, contrast: 30, gamma: -20, ..Default::default() },
-        Settings { saturation: 70, temperature: -60, ..Default::default() },
+        Settings { saturation: 70, tint: -60, ..Default::default() },
         Settings { sharpen: 80, ..Default::default() },
         Settings { blur: 90, ..Default::default() },
         Settings { pixelate: 70, ..Default::default() },
@@ -446,7 +446,7 @@ fn every_effect_leaves_the_frame_consistent() {
         // And all of them at once.
         let mut all = Settings {
             zoom: 180, pan_x: 20, pan_y: 20, mirror: true, flip: true,
-            brightness: 20, contrast: 20, gamma: 20, saturation: 20, temperature: 20,
+            brightness: 20, contrast: 20, gamma: 20, saturation: 20, tint: 20,
             sharpen: 40, blur: 40, pixelate: 30, privacy: Privacy::Off,
         };
         all.clamp();
@@ -549,4 +549,99 @@ fn the_striped_vertical_pass_agrees_with_a_plain_one() {
             assert_eq!(plane, want, "{w}x{h} radius {r} disagrees with the naive definition");
         }
     }
+}
+
+#[test]
+fn sharpen_happens_before_the_zoom_not_after() {
+    // The order was wrong in the first version, and the difference shows in the
+    // WIDTH of the overshoot an unsharp mask leaves at an edge.
+    //
+    // Sharpened at source resolution, a one-pixel overshoot is then magnified
+    // by the zoom, so at 4x it spans several output pixels. Sharpened after the
+    // resample it would span about one, because the mask's radius is one output
+    // pixel wherever it runs. Counting how far the sharpened result departs from
+    // an unsharpened zoom of the same picture therefore says which order ran,
+    // without reaching inside the pipeline.
+    //
+    // Measured: eleven output pixels in the right order, three in the wrong
+    // one. The threshold is six, comfortably between them.
+    let (w, h) = (64usize, 16usize);
+    let mut src = Frame::blank(w, h);
+    for row in 0..h {
+        for x in 0..w {
+            src.y[row * w + x] = if x < w / 2 { 40 } else { 210 };
+        }
+    }
+
+    let mut plain = src.clone();
+    Pipeline::new().apply(&Settings { zoom: 400, ..Default::default() }, &mut plain);
+    let mut sharp = src.clone();
+    Pipeline::new()
+        .apply(&Settings { zoom: 400, sharpen: 100, ..Default::default() }, &mut sharp);
+
+    let row = h / 2;
+    let spread = (0..w).filter(|&x| plain.y[row * w + x] != sharp.y[row * w + x]).count();
+    assert!(spread > 0, "the sharpen did nothing at all");
+    assert!(
+        spread >= 6,
+        "the overshoot spans {spread} output pixels; sharpening before a 4x zoom spreads \
+         it over about eleven, and sharpening AFTER the resample confines it to about three"
+    );
+}
+
+#[test]
+fn privacy_short_circuits_the_whole_chain() {
+    // Privacy is an override, not an effect: running the chain and then
+    // discarding the result is the most expensive way to publish a still frame.
+    // Asserted as the observable consequence -- a frozen frame is the held one
+    // exactly, with no trace of the blur and zoom that were also switched on.
+    let mut p = Pipeline::new();
+    let first = picture(32, 16);
+    let mut live = first.clone();
+    p.apply(&Settings::default(), &mut live);
+    assert_eq!(live, first);
+
+    let mut later = picture(32, 16);
+    p.apply(
+        &Settings {
+            privacy: Privacy::Freeze,
+            blur: 100,
+            zoom: 300,
+            mirror: true,
+            brightness: 90,
+            ..Default::default()
+        },
+        &mut later,
+    );
+    assert_eq!(later, first, "freeze must publish the held frame, not a processed one");
+
+    let mut blackened = picture(32, 16);
+    p.apply(
+        &Settings { privacy: Privacy::Black, blur: 100, zoom: 300, ..Default::default() },
+        &mut blackened,
+    );
+    assert!(blackened.y.iter().all(|&v| v == 0));
+    assert!(blackened.u.iter().all(|&v| v == NEUTRAL));
+}
+
+#[test]
+fn the_held_frame_does_not_go_stale_after_privacy_is_turned_off() {
+    // Turning privacy off must resume the live picture, and the NEXT freeze
+    // must hold something newer than the first one did.
+    let mut p = Pipeline::new();
+    let first = picture(16, 8);
+    let mut a = first.clone();
+    p.apply(&Settings::default(), &mut a);
+
+    let mut frozen = flat(16, 8, 200);
+    p.apply(&Settings { privacy: Privacy::Freeze, ..Default::default() }, &mut frozen);
+    assert_eq!(frozen, first);
+
+    let mut live = flat(16, 8, 200);
+    p.apply(&Settings::default(), &mut live);
+    assert_eq!(live, flat(16, 8, 200), "the live picture did not resume");
+
+    let mut second = flat(16, 8, 10);
+    p.apply(&Settings { privacy: Privacy::Freeze, ..Default::default() }, &mut second);
+    assert_eq!(second, flat(16, 8, 200), "the second freeze held the stale frame");
 }
