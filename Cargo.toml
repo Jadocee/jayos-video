@@ -1,0 +1,24 @@
+[package]
+name = "qs-video"
+description = "Webcam capture, pixel effects, and a virtual camera to publish them on"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+# NO qs-hw, deliberately. The sibling crate carries the V4L2 CONTROL ioctls and
+# would be the obvious place to reach for -- but it also depends on rusqlite
+# with `bundled`, so linking it here would compile SQLite into a video
+# pipeline for the sake of twenty duplicated lines. The workspace header says
+# why that is the trade this repository makes.
+[dependencies]
+qs-core = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+libc = { workspace = true }
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }

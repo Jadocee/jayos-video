@@ -1,0 +1,199 @@
+#!/usr/bin/env bash
+#
+# The camera pipeline's contracts, exercised through the real binary.
+#
+#   tools/test-video.sh
+#
+# WHY THIS EXISTS, NEXT TO THE RUST TESTS
+#
+# `cargo test -p qs-video` covers the arithmetic: the format conversions, the
+# effects, the engine. It cannot cover the COMMAND LINE, and the command line is
+# where this went wrong once already -- `qs-video pipe --size 320x240` parsed as
+# a valueless `--size` plus a stray positional, and the helper that papers over
+# that spelling hands the FIRST positional to every flag that asks. Four flags,
+# one value, and the failure was "/tmp/clip.yuyv is not a size". A unit test
+# would not have found it because a unit test does not type a command line.
+#
+# So this drives the binary. It needs no camera and no kernel module: the
+# pipeline reads a file and writes a file, which is the seam the crate is built
+# around.
+#
+# WHAT IT CANNOT CHECK is anything involving a device -- opening a camera,
+# publishing on a loopback node, the daemon's socket under load. Those are named
+# at the end rather than skipped silently.
+
+set -uo pipefail
+
+SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+BIN="$SRC/rust/target/release/qs-video"
+DAEMON="$SRC/rust/target/release/qs-videod"
+
+if [[ ! -x "$BIN" ]]; then
+    echo "  qs-video is not built: run cargo build --release --manifest-path $SRC/rust/Cargo.toml" >&2
+    exit 2
+fi
+
+PASS=0
+FAIL=0
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/qs-video-test.XXXXXX")"
+trap 'rm -rf "$WORK"' EXIT
+
+check() {
+    local what="$1" want="$2" got="$3"
+    if [[ "$want" == "$got" ]]; then
+        PASS=$((PASS + 1))
+    else
+        FAIL=$((FAIL + 1))
+        printf '  \033[31mfail\033[0m %s\n       wanted: %s\n       got:    %s\n' \
+            "$what" "$want" "$got"
+    fi
+}
+
+ok() {
+    local what="$1"; shift
+    if "$@" >/dev/null 2>&1; then
+        PASS=$((PASS + 1))
+    else
+        FAIL=$((FAIL + 1))
+        printf '  \033[31mfail\033[0m %s\n' "$what"
+    fi
+}
+
+no() {
+    local what="$1"; shift
+    if "$@" >/dev/null 2>&1; then
+        FAIL=$((FAIL + 1))
+        printf '  \033[31mfail\033[0m %s (it succeeded and should not have)\n' "$what"
+    else
+        PASS=$((PASS + 1))
+    fi
+}
+
+# ── a clip to work on ────────────────────────────────────────────────────────
+#
+# Written by the pipeline itself is circular, so it is written here: a gradient
+# with a hard vertical edge, which is a picture a broken conversion changes.
+W=64
+H=32
+FRAMES=5
+CLIP="$WORK/clip.yuyv"
+: > "$CLIP"
+for ((n = 0; n < FRAMES; n++)); do
+    for ((y = 0; y < H; y++)); do
+        for ((x = 0; x < W; x += 2)); do
+            v=$(( (x * 4 + y * 8 + n * 40) % 256 ))
+            printf "\\$(printf '%03o' "$v")\\200\\$(printf '%03o' "$v")\\200"
+        done
+    done
+done >> "$CLIP"
+
+want_bytes=$((W * H * 2 * FRAMES))
+check "the fixture is the size YUYV says it is" "$want_bytes" "$(stat -c%s "$CLIP")"
+
+# ── the pass-through contract ────────────────────────────────────────────────
+#
+# The single most important promise the pipeline makes: with every effect off,
+# what comes out is what went in. Somebody who turns the sliders back to zero is
+# asking for their camera back, and a pipeline that cannot give it back is one
+# that is quietly degrading every frame.
+"$BIN" pipe --in="$CLIP" --out="$WORK/same.yuyv" --size=${W}x${H} --format=YUYV 2>/dev/null
+ok "everything off is byte-for-byte identical" cmp -s "$CLIP" "$WORK/same.yuyv"
+
+# ── the command line ─────────────────────────────────────────────────────────
+#
+# The regression this file was written for.
+out=$("$BIN" pipe --in "$CLIP" --size 64x32 2>&1)
+case "$out" in
+    *"--size=1280x720, not --size 1280x720"*) PASS=$((PASS + 1)) ;;
+    *) FAIL=$((FAIL + 1))
+       printf '  \033[31mfail\033[0m the separated flag spelling should name itself\n       got: %s\n' "$out" ;;
+esac
+
+no "an unknown flag is refused" "$BIN" pipe --in="$CLIP" --wobble=3
+no "an unknown verb is refused" "$BIN" wobble
+no "an odd width is refused" "$BIN" pipe --in="$CLIP" --size=63x32
+no "a size that is not a size is refused" "$BIN" pipe --in="$CLIP" --size=big
+no "a format this cannot read is refused" "$BIN" pipe --in="$CLIP" --format=MJPG
+no "an input that is not there is refused" "$BIN" pipe --in="$WORK/nope.yuyv" --size=${W}x${H}
+
+# ── effects reach the output ─────────────────────────────────────────────────
+"$BIN" pipe --in="$CLIP" --out="$WORK/fx.yuyv" --size=${W}x${H} \
+    --settings='{"blur":80,"saturation":-100}' 2>/dev/null
+no "an effect changes the picture" cmp -s "$CLIP" "$WORK/fx.yuyv"
+check "and does not change its length" "$want_bytes" "$(stat -c%s "$WORK/fx.yuyv")"
+
+# Privacy is the one whose output is exactly predictable: black luma, neutral
+# chroma, which in YUYV is 00 80 repeated.
+"$BIN" pipe --in="$CLIP" --out="$WORK/black.yuyv" --size=${W}x${H} \
+    --settings='{"privacy":"black"}' 2>/dev/null
+odd=$(od -An -tu1 -v "$WORK/black.yuyv" | tr -s ' ' '\n' | grep -c '^0$')
+even=$(od -An -tu1 -v "$WORK/black.yuyv" | tr -s ' ' '\n' | grep -c '^128$')
+check "privacy black writes zero luma" "$((W * H * FRAMES))" "$odd"
+check "privacy black writes neutral chroma, not zero" "$((W * H * FRAMES))" "$even"
+
+# ── format conversion ────────────────────────────────────────────────────────
+"$BIN" pipe --in="$CLIP" --out="$WORK/out.yu12" --size=${W}x${H} \
+    --format=YUYV --out-format=I420 2>/dev/null
+check "4:2:2 in, 4:2:0 out, at the right size" \
+    "$((W * H * 3 / 2 * FRAMES))" "$(stat -c%s "$WORK/out.yu12")"
+
+# ── the frame limit ──────────────────────────────────────────────────────────
+"$BIN" pipe --in="$CLIP" --out="$WORK/two.yuyv" --size=${W}x${H} --frames=2 2>/dev/null
+check "--frames stops where it says" "$((W * H * 2 * 2))" "$(stat -c%s "$WORK/two.yuyv")"
+
+# ── a truncated clip ─────────────────────────────────────────────────────────
+#
+# Half a frame at the end must not be zero-padded and published as a picture.
+head -c $((want_bytes - 100)) "$CLIP" > "$WORK/short.yuyv"
+no "a truncated clip is refused rather than padded" \
+    "$BIN" pipe --in="$WORK/short.yuyv" --out="$WORK/t.yuyv" --size=${W}x${H}
+
+# ── settings from a file ─────────────────────────────────────────────────────
+echo '{"mirror":true}' > "$WORK/s.json"
+ok "settings load from a file" \
+    "$BIN" pipe --in="$CLIP" --out="$WORK/m.yuyv" --size=${W}x${H} --settings="$WORK/s.json"
+no "a mirror is not a no-op" cmp -s "$CLIP" "$WORK/m.yuyv"
+echo '{"blurr":10}' > "$WORK/bad.json"
+no "a misspelled setting is refused rather than ignored" \
+    "$BIN" pipe --in="$CLIP" --out="$WORK/b.yuyv" --size=${W}x${H} --settings="$WORK/bad.json"
+
+# ── the JSON verbs answer without a daemon ───────────────────────────────────
+#
+# The settings page runs these on its open path. They must produce a document
+# rather than hanging or printing a diagnostic, on a machine with no camera and
+# no daemon -- which is exactly what a fresh install is.
+for verb in devices status; do
+    out=$("$BIN" "$verb" 2>/dev/null)
+    if printf '%s' "$out" | python3 -c 'import json,sys; json.load(sys.stdin)' 2>/dev/null; then
+        PASS=$((PASS + 1))
+    else
+        FAIL=$((FAIL + 1))
+        printf '  \033[31mfail\033[0m qs-video %s should print JSON\n       got: %s\n' "$verb" "$out"
+    fi
+done
+
+if [[ -x "$DAEMON" ]]; then
+    out=$("$DAEMON" check 2>/dev/null)
+    if printf '%s' "$out" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert "ready" in d' 2>/dev/null; then
+        PASS=$((PASS + 1))
+    else
+        FAIL=$((FAIL + 1))
+        printf '  \033[31mfail\033[0m qs-videod check should print JSON with a ready key\n'
+    fi
+    no "qs-videod refuses an unknown verb" "$DAEMON" wobble
+    no "qs-videod refuses an unknown flag" "$DAEMON" check --wobble=1
+fi
+
+# ── what was not checked ─────────────────────────────────────────────────────
+if [[ -e /dev/video0 ]]; then
+    printf '  \033[33mnote\033[0m /dev/video0 exists but opening a camera is not exercised here\n'
+else
+    printf '  \033[90mnot checked: opening a camera, publishing on a loopback node, the\n'
+    printf '  daemon socket -- this machine has no /dev/video and no v4l2loopback\033[0m\n'
+fi
+
+if (( FAIL > 0 )); then
+    printf '  \033[31m%d passed, %d failed\033[0m\n' "$PASS" "$FAIL"
+    exit 1
+fi
+printf '  \033[32m%d passed\033[0m\n' "$PASS"
