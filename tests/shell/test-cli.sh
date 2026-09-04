@@ -162,23 +162,34 @@ no "a misspelled setting is refused rather than ignored" \
 # The settings page runs these on its open path. They must produce a document
 # rather than hanging or printing a diagnostic, on a machine with no camera and
 # no daemon -- which is exactly what a fresh install is.
-for verb in devices status; do
-    out=$("$BIN" "$verb" 2>/dev/null)
-    if printf '%s' "$out" | python3 -c 'import json,sys; json.load(sys.stdin)' 2>/dev/null; then
-        PASS=$((PASS + 1))
-    else
-        FAIL=$((FAIL + 1))
-        printf '  \033[31mfail\033[0m qs-video %s should print JSON\n       got: %s\n' "$verb" "$out"
-    fi
-done
+# jq, not python3. Tasks #3 to #10 of this repository removed Python from the
+# tree entirely, and a test suite that reaches for it to parse a line of JSON
+# puts it back -- on the one machine where it is least likely to be there, a
+# fresh install running the installer's checks. jq is in the core package list.
+if command -v jq >/dev/null 2>&1; then
+    for verb in devices status; do
+        out=$("$BIN" "$verb" 2>/dev/null)
+        if printf '%s' "$out" | jq -e . >/dev/null 2>&1; then
+            PASS=$((PASS + 1))
+        else
+            FAIL=$((FAIL + 1))
+            printf '  \033[31mfail\033[0m qs-video %s should print JSON\n       got: %s\n' \
+                "$verb" "$out"
+        fi
+    done
+else
+    printf '  \033[90mnot checked: the JSON verbs, because jq is not installed\033[0m\n'
+fi
 
 if [[ -x "$DAEMON" ]]; then
-    out=$("$DAEMON" check 2>/dev/null)
-    if printf '%s' "$out" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert "ready" in d' 2>/dev/null; then
-        PASS=$((PASS + 1))
-    else
-        FAIL=$((FAIL + 1))
-        printf '  \033[31mfail\033[0m qs-videod check should print JSON with a ready key\n'
+    if command -v jq >/dev/null 2>&1; then
+        out=$("$DAEMON" check 2>/dev/null)
+        if printf '%s' "$out" | jq -e 'has("ready")' >/dev/null 2>&1; then
+            PASS=$((PASS + 1))
+        else
+            FAIL=$((FAIL + 1))
+            printf '  \033[31mfail\033[0m qs-videod check should print JSON with a ready key\n'
+        fi
     fi
     no "qs-videod refuses an unknown verb" "$DAEMON" wobble
     no "qs-videod refuses an unknown flag" "$DAEMON" check --wobble=1

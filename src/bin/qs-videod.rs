@@ -313,6 +313,18 @@ struct Daemon {
     dropped: u64,
     error: Option<String>,
     next_reopen: Instant,
+    /// The loopback stopped taking frames.
+    ///
+    /// A FLAG SET BY THE REAL WRITE, not a probe. The first version asked
+    /// whether the output was still alive by calling `write(&[])` -- which
+    /// `Output::write` refuses on the length check before it touches the fd, so
+    /// it returned `Err` unconditionally and the guard around it reduced to "the
+    /// camera is gone, so exit". Unplugging a webcam killed the daemon, and the
+    /// reopen path this file's header describes at length was unreachable.
+    ///
+    /// There is no need for a probe: every frame is already a liveness test, and
+    /// the black frame published while the camera is missing is one too.
+    output_failed: bool,
 }
 
 impl Daemon {
@@ -379,6 +391,7 @@ impl Daemon {
                 // is not: there is nowhere to publish, and nothing this process
                 // can do about it. Reported, and the loop ends.
                 self.error = Some(format!("{}: {e}", self.output.node()));
+                self.output_failed = true;
                 false
             }
         }
@@ -392,7 +405,13 @@ impl Daemon {
             &mut self.frame,
         );
         if pixel::encode(self.out_fourcc, &self.frame, &mut self.encoded).is_ok() {
-            let _ = self.output.write(&self.encoded);
+            // The result matters here as much as anywhere: with no camera this
+            // is the ONLY thing still writing, so it is the only thing that can
+            // notice the loopback going away.
+            if let Err(e) = self.output.write(&self.encoded) {
+                self.error = Some(format!("{}: {e}", self.output.node()));
+                self.output_failed = true;
+            }
         }
     }
 
@@ -564,6 +583,7 @@ fn start(plan: &Plan) -> Result<Daemon, String> {
         dropped: 0,
         error: None,
         next_reopen: Instant::now(),
+        output_failed: false,
     })
 }
 
@@ -649,10 +669,10 @@ fn run(args: &Args, once: bool) -> ExitCode {
             last_status = Instant::now();
         }
 
-        // The output going away is the one thing this cannot survive.
-        if daemon.capture.is_none() && daemon.error.as_deref().is_some_and(|e| e.contains("/dev/"))
-            && daemon.output.write(&[]).is_err()
-        {
+        // The output going away is the one thing this cannot survive. A camera
+        // going away is not -- that is a state, and the loop keeps publishing a
+        // black frame and retrying, which is what this file's header promises.
+        if daemon.output_failed {
             break;
         }
     }

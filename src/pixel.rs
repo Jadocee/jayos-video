@@ -40,13 +40,25 @@
 //! invents nothing -- it duplicates rows -- and is exactly what the display
 //! pipeline would have done later anyway.
 //!
-//! EVEN WIDTHS ONLY
+//! EVEN WIDTHS ONLY, AND ODD HEIGHTS ARE FINE
 //!
 //! 4:2:2 shares one chroma sample between two horizontally adjacent pixels, so
 //! an odd width has a last column with half a sample. Every camera mode in
 //! existence is even-width, and the alternative -- a padded chroma column that
 //! every effect has to know not to read -- is a class of off-by-one bug in
 //! exchange for supporting nothing. Odd widths are refused at the boundary.
+//!
+//! HEIGHT IS A DIFFERENT MATTER, and getting it wrong here was a crash. The
+//! internal format subsamples horizontally only, so an odd height costs it
+//! nothing -- but the 4:2:0 formats on the way in and out subsample vertically
+//! too, and V4L2 defines their chroma planes as CEIL(h/2) rows rather than
+//! h/2. Written with a truncating divide, `frame_size` reported 461,760 bytes
+//! for 640x481 YU12 where the truth is 462,080, and the decode then indexed
+//! 320 bytes past the end of the buffer. With `panic = "abort"` in release that
+//! is a daemon crash, on a number that comes from a driver.
+//!
+//! So every 4:2:0 plane below is `div_ceil(2)` rows, and the odd-height cases
+//! are tested for every format rather than assumed away.
 
 use crate::v4l2::abi::{fourcc_name, pix};
 
@@ -169,7 +181,12 @@ pub fn frame_size(fourcc: u32, width: usize, height: usize) -> Option<usize> {
     let px = width * height;
     match fourcc {
         pix::YUYV | pix::UYVY => Some(px * 2),
-        pix::NV12 | pix::NV21 | pix::YU12 | pix::YV12 => Some(px * 3 / 2),
+        // NOT `px * 3 / 2`. The chroma planes are ceil(h/2) rows, so a
+        // truncating divide under-reports every odd height -- see the module
+        // header, where that arithmetic was a crash.
+        pix::NV12 | pix::NV21 | pix::YU12 | pix::YV12 => {
+            Some(px + 2 * (width / 2) * height.div_ceil(2))
+        }
         pix::RGB24 | pix::BGR24 => Some(px * 3),
         pix::GREY => Some(px),
         _ => None,
@@ -285,7 +302,7 @@ fn unpack_semi_planar(src: &[u8], out: &mut Frame, swapped: bool) -> Result<(), 
 fn unpack_planar_420(src: &[u8], out: &mut Frame, swapped: bool) -> Result<(), PixelError> {
     let (w, h) = (out.width, out.height);
     let cw = out.chroma_width();
-    let plane = cw * (h / 2);
+    let plane = cw * h.div_ceil(2);
     out.y.copy_from_slice(&src[..w * h]);
     let first = &src[w * h..w * h + plane];
     let second = &src[w * h + plane..w * h + plane * 2];
@@ -384,7 +401,7 @@ fn pack_422(f: &Frame, dst: &mut [u8], y0: usize, u_at: usize, v_at: usize)
 fn pack_planar_420(f: &Frame, dst: &mut [u8]) -> Result<(), PixelError> {
     let (w, h) = (f.width, f.height);
     let cw = f.chroma_width();
-    let ch = h / 2;
+    let ch = h.div_ceil(2);
     dst[..w * h].copy_from_slice(&f.y);
     let plane = cw * ch;
     let (u_out, v_out) = dst[w * h..].split_at_mut(plane);
@@ -402,7 +419,7 @@ fn pack_planar_420(f: &Frame, dst: &mut [u8]) -> Result<(), PixelError> {
 fn pack_semi_planar(f: &Frame, dst: &mut [u8]) -> Result<(), PixelError> {
     let (w, h) = (f.width, f.height);
     let cw = f.chroma_width();
-    let ch = h / 2;
+    let ch = h.div_ceil(2);
     dst[..w * h].copy_from_slice(&f.y);
     let chroma = &mut dst[w * h..];
     for row in 0..ch {

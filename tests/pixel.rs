@@ -358,3 +358,76 @@ fn a_neutral_frame_stays_neutral_through_four_two_zero() {
     assert!(back.u.iter().all(|&c| c == NEUTRAL), "grey acquired a cast: {:?}", &back.u[..4]);
     assert!(back.v.iter().all(|&c| c == NEUTRAL));
 }
+
+#[test]
+fn odd_heights_do_not_run_off_the_end_of_a_four_two_zero_buffer() {
+    // A CONFIRMED CRASH, not a hypothetical. `frame_size` computed the 4:2:0
+    // planes as `w * h * 3 / 2`, which truncates: at 640x481 it reported
+    // 461,760 bytes where the truth is 462,080, and the decode then indexed 320
+    // bytes past the end. With `panic = "abort"` in the release profile that is
+    // a daemon abort, on a height that came from a driver.
+    //
+    // V4L2 defines the chroma planes of a 4:2:0 format as ceil(h/2) rows.
+    for (w, h) in [(640usize, 481usize), (8, 3), (8, 1), (320, 241), (2, 5)] {
+        for fourcc in [pix::YU12, pix::YV12, pix::NV12, pix::NV21] {
+            let truth = w * h + 2 * ((w / 2) * h.div_ceil(2));
+            assert_eq!(
+                pixel::frame_size(fourcc, w, h),
+                Some(truth),
+                "{} at {w}x{h}",
+                qs_video::v4l2::abi::fourcc_name(fourcc)
+            );
+            // And a buffer of exactly that size decodes without panicking.
+            let src = vec![128u8; truth];
+            let mut f = Frame::blank(2, 2);
+            pixel::decode(fourcc, w, h, &src, &mut f).unwrap();
+            assert!(f.is_consistent());
+            assert_eq!(f.height, h);
+        }
+    }
+}
+
+#[test]
+fn an_odd_height_round_trips_through_four_two_zero() {
+    // The encode side has the same arithmetic and the same trap.
+    for (w, h) in [(8usize, 3usize), (16, 5), (640, 481)] {
+        let mut f = Frame::blank(w, h);
+        for i in 0..f.y.len() {
+            f.y[i] = (i % 251) as u8;
+        }
+        let mut bytes = Vec::new();
+        pixel::encode(pix::YU12, &f, &mut bytes).unwrap();
+        assert_eq!(bytes.len(), pixel::frame_size(pix::YU12, w, h).unwrap());
+        let mut back = Frame::blank(2, 2);
+        pixel::decode(pix::YU12, w, h, &bytes, &mut back).unwrap();
+        assert_eq!(back.y, f.y, "luma must survive an odd height exactly");
+        assert!(back.is_consistent());
+    }
+}
+
+#[test]
+fn every_format_survives_every_awkward_size() {
+    // A sweep rather than a list, because the sizes that break things are the
+    // ones nobody thinks to write down: one-pixel-tall, one-chroma-column-wide,
+    // and every parity of height.
+    let all = [pix::YUYV, pix::UYVY, pix::NV12, pix::NV21, pix::YU12, pix::YV12,
+               pix::GREY, pix::RGB24, pix::BGR24];
+    let mut f = Frame::blank(2, 2);
+    for w in [2usize, 4, 6, 64] {
+        for h in [1usize, 2, 3, 5, 16, 17] {
+            for fourcc in all {
+                let need = pixel::frame_size(fourcc, w, h).unwrap();
+                let src = vec![100u8; need];
+                pixel::decode(fourcc, w, h, &src, &mut f).unwrap_or_else(|e| {
+                    panic!("{} at {w}x{h}: {e}", qs_video::v4l2::abi::fourcc_name(fourcc))
+                });
+                assert!(f.is_consistent(), "{w}x{h} left the planes inconsistent");
+                if pixel::can_encode(fourcc) {
+                    let mut out = Vec::new();
+                    pixel::encode(fourcc, &f, &mut out).unwrap();
+                    assert_eq!(out.len(), need);
+                }
+            }
+        }
+    }
+}

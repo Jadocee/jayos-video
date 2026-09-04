@@ -48,6 +48,21 @@
 //! fail the build on such a target rather than let it run, and the shell
 //! this belongs to is x86_64 and aarch64 in practice.
 
+/// SIXTY-FOUR BIT, ASSERTED RATHER THAN ASSUMED.
+///
+/// Every size below is an LP64 size, and the module header explains why a
+/// 32-bit build would need a different set. This is the one line that turns
+/// that from a paragraph into a build failure -- and it is not hypothetical
+/// arithmetic: on a 32-bit target with glibc's `_TIME_BITS=64`,
+/// `struct v4l2_buffer` is 76 bytes and `VIDIOC_QBUF` becomes `0xc04c560f`, a
+/// number NO kernel implements. The compat layer knows 68 and the native layer
+/// knows 88; 76 is nobody's, so the failure would be `ENOTTY` on every call
+/// with nothing to say why.
+const _: () = assert!(
+    std::mem::size_of::<usize>() == 8,
+    "this ABI is transcribed for 64-bit userspace; see the module header"
+);
+
 // ── ioctl numbers ────────────────────────────────────────────────────────────
 
 /// `VIDIOC_QUERYCAP` -- `_IOR('V', 0, struct v4l2_capability)`.
@@ -474,11 +489,22 @@ const _: () = assert!(
     std::mem::size_of::<Buffer>() == 88,
     "VIDIOC_QBUF encodes 88 as the size of this struct"
 );
+// EVERY FIELD AFTER THE FIRST HOLE, not just the two either side of it.
+//
+// The size assertion alone does not catch the failure this file exists to
+// prevent: a struct can be 88 bytes with its fields at the wrong offsets, and
+// the kernel accepts that one and fills it in wrongly. `timestamp` and `m` were
+// pinned because they sit next to the two padding holes; the four between them
+// are pinned because they are what a mis-transcription actually moves.
 const _: () = assert!(
     std::mem::offset_of!(Buffer, timestamp) == 24,
     "timestamp is at 24, not 20 -- struct timeval is 8-aligned"
 );
+const _: () = assert!(std::mem::offset_of!(Buffer, timecode) == 40, "timecode follows timestamp");
+const _: () = assert!(std::mem::offset_of!(Buffer, sequence) == 56, "sequence follows timecode");
+const _: () = assert!(std::mem::offset_of!(Buffer, memory) == 60, "memory follows sequence");
 const _: () = assert!(std::mem::offset_of!(Buffer, m) == 64, "the m union is at 64");
+const _: () = assert!(std::mem::offset_of!(Buffer, length) == 72, "length follows the m union");
 
 impl Buffer {
     pub fn new(type_: u32, memory: u32, index: u32) -> Buffer {

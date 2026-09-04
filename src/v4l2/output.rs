@@ -18,6 +18,17 @@
 //! that is 1.8 MB and about a tenth of a millisecond, against a 33 ms budget.
 //! The state machine it saves is where the bugs are.
 //!
+//! AND THE OTHER USUAL ARGUMENT FOR STREAMING I/O DOES NOT APPLY HERE.
+//!
+//! On a normal output device, `QBUF`/`DQBUF` gives back-pressure: dequeue
+//! blocks until the device has finished with a buffer, so a producer that is
+//! too fast is throttled by the consumer. `v4l2loopback` does not work that
+//! way. Its `vidioc_dqbuf` on an output queue rotates the FIFO and hands back
+//! the head whatever state it is in, and its `poll` returns `POLLOUT`
+//! unconditionally for an output-token opener. So the back-pressure a streaming
+//! producer would be buying is fictitious on this driver, and what is left of
+//! the trade really is one `memcpy` against a buffer-index state machine.
+//!
 //! WHAT THE OUTPUT SIDE MUST SAY THAT THE CAPTURE SIDE NEED NOT
 //!
 //! On a capture device, `bytesperline`, `sizeimage`, `colorspace` and
@@ -76,6 +87,16 @@ impl Output {
         if caps & abi::cap::VIDEO_OUTPUT == 0 {
             // WHICH of the two reasons this is, because they need opposite
             // actions and the capability bit alone does not say.
+            //
+            // AND NOTE WHAT THIS MEANS FOR THIS PROCESS. The predicate is
+            // "is the output stream token still free", which is a property of
+            // the DEVICE and not of which opener you are -- so once this daemon
+            // is streaming, its own `QUERYCAP` on the node returns
+            // VIDEO_CAPTURE too. Anything that tried to re-open the output
+            // while still holding the first fd would therefore be told
+            // `AddrInUse`, naming a producer that is itself. The daemon does
+            // not reopen the output for exactly this reason: a lost loopback
+            // ends the process and lets systemd start it clean.
             //
             // Under `exclusive_caps=1` -- the setting every browser needs --
             // v4l2loopback reports VIDEO_OUTPUT only while no producer is
