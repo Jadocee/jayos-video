@@ -51,7 +51,9 @@
 use qs_core::{cli::Args, emit, store};
 use qs_video::control::{self, Bound};
 use qs_video::effect::{Pipeline, Settings};
+use qs_video::mask::Mask;
 use qs_video::pixel::{self, Frame};
+use qs_video::segment::{self, Worker};
 use qs_video::v4l2::abi::{self, fourcc_name, PixFormat};
 use qs_video::v4l2::capture::{Capture, FRAME_TIMEOUT};
 use qs_video::v4l2::dev::{Device, Direction};
@@ -225,6 +227,8 @@ struct Status {
     dropped: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     error: Option<String>,
+    /// Whether the background effects can work, and why not when they cannot.
+    segmentation: segment::Report,
     settings: Settings,
 }
 
@@ -313,6 +317,19 @@ struct Daemon {
     dropped: u64,
     error: Option<String>,
     next_reopen: Instant,
+    /// The segmentation thread, when one is wanted and could be started.
+    ///
+    /// STARTED LAZILY AND STOPPED WHEN UNWANTED. Loading the model costs 60 ms
+    /// and holding it costs memory, and a pipeline whose background is off
+    /// would be paying both for a mask it discards. `Settings::wants_mask` is
+    /// the switch.
+    segmenter: Option<Worker>,
+    /// Why there is no segmenter, when one was asked for. Reported once rather
+    /// than retried every frame -- a missing model file will still be missing
+    /// in 33 milliseconds.
+    segment_error: Option<String>,
+    /// The newest mask, at the model's resolution.
+    mask: Option<Mask>,
     /// The loopback stopped taking frames.
     ///
     /// A FLAG SET BY THE REAL WRITE, not a probe. The first version asked
@@ -367,12 +384,56 @@ impl Daemon {
             self.dropped += 1;
             return false;
         }
-        self.fx.apply(&self.settings, &mut self.frame);
+        // The segmentation thread, if this pipeline wants a mask.
+        //
+        // OFFERED THE FRAME BEFORE THE EFFECTS RUN, not after: the model should
+        // see the camera's picture rather than a zoomed, colour-corrected,
+        // half-blurred one. It is the same picture a person is in either way,
+        // and the un-effected frame is the one the model was trained on.
+        self.tend_segmenter();
+        if let Some(w) = self.segmenter.as_mut() {
+            w.offer(&self.frame);
+        }
+
+        let mask = self.mask.as_ref();
+        self.fx.apply_with_mask(&self.settings, &mut self.frame, mask);
         if pixel::encode(self.out_fourcc, &self.frame, &mut self.encoded).is_err() {
             self.dropped += 1;
             return false;
         }
         self.write_encoded()
+    }
+
+    /// Start, stop and drain the segmentation thread.
+    fn tend_segmenter(&mut self) {
+        if !self.settings.wants_mask() {
+            // Dropping the worker closes the channel, which ends its thread.
+            // The mask goes with it: a stale mask applied when the background
+            // is turned back on would composite this second's person against
+            // last minute's outline.
+            self.segmenter = None;
+            self.mask = None;
+            self.segment_error = None;
+            return;
+        }
+        if self.segmenter.is_none() && self.segment_error.is_none() {
+            match Worker::spawn(&segment::model_path()) {
+                Ok(w) => self.segmenter = Some(w),
+                Err(e) => self.segment_error = Some(e),
+            }
+        }
+        if let Some(w) = self.segmenter.as_mut() {
+            match w.collect() {
+                Some(Ok(m)) => self.mask = Some(m),
+                Some(Err(e)) => {
+                    // The thread failed. Reported, and not restarted in a loop
+                    // -- whatever broke will break again in 33 milliseconds.
+                    self.segment_error = Some(e);
+                    self.segmenter = None;
+                }
+                None => {}
+            }
+        }
     }
 
     fn write_encoded(&mut self) -> bool {
@@ -481,6 +542,11 @@ impl Daemon {
             published: self.published,
             dropped: self.dropped,
             error: self.error.clone(),
+            segmentation: segment::Report {
+                running: self.segmenter.is_some(),
+                error: self.segment_error.clone().or(segment::Report::absent().error),
+                ..segment::Report::absent()
+            },
             settings: self.settings.clone(),
         }
     }
@@ -584,6 +650,9 @@ fn start(plan: &Plan) -> Result<Daemon, String> {
         error: None,
         next_reopen: Instant::now(),
         output_failed: false,
+        segmenter: None,
+        segment_error: None,
+        mask: None,
     })
 }
 
@@ -695,6 +764,7 @@ fn check(args: &Args) -> ExitCode {
         module_loaded: bool,
         #[serde(skip_serializing_if = "Option::is_none")]
         error: Option<String>,
+        segmentation: segment::Report,
         settings: Settings,
     }
     let module_loaded = choice.output.is_some();
@@ -711,6 +781,7 @@ fn check(args: &Args) -> ExitCode {
         output: choice.output.map(|p| p.display().to_string()),
         module_loaded,
         error,
+        segmentation: segment::Report::absent(),
         settings: load_settings(),
     })
 }

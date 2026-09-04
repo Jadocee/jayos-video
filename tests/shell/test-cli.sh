@@ -195,6 +195,47 @@ if [[ -x "$DAEMON" ]]; then
     no "qs-videod refuses an unknown flag" "$DAEMON" check --wobble=1
 fi
 
+# ── segmentation ─────────────────────────────────────────────────────────────
+#
+# The background effects need a model. What is checked here is the part that
+# does NOT: that the report is honest about whether the feature is compiled in
+# and whether the model is present, and that asking for a background with no
+# mask available leaves the picture alone rather than blurring the person too.
+if command -v jq >/dev/null 2>&1; then
+    out=$("$BIN" segment 2>/dev/null)
+    if printf '%s' "$out" | jq -e 'has("built_in") and has("model_present")' >/dev/null 2>&1; then
+        PASS=$((PASS + 1))
+    else
+        FAIL=$((FAIL + 1))
+        printf '  \033[31mfail\033[0m qs-video segment should report built_in and model_present\n'
+    fi
+    BUILT=$(printf '%s' "$out" | jq -r '.built_in' 2>/dev/null)
+else
+    BUILT=unknown
+fi
+
+# THE CASE THAT MATTERS: a background asked for, no mask available, picture
+# untouched. Treating a missing mask as "all background" would blur the person
+# as well, which is far worse than doing nothing -- and on a build without the
+# feature, or before a model is installed, this is the ONLY path.
+"$BIN" pipe --in="$CLIP" --out="$WORK/nomask.yuyv" --size=${W}x${H} \
+    --settings='{"background":"blur"}' 2>/dev/null
+ok "a background with no mask leaves the picture alone" cmp -s "$CLIP" "$WORK/nomask.yuyv"
+
+"$BIN" pipe --in="$CLIP" --out="$WORK/nomask2.yuyv" --size=${W}x${H} \
+    --settings='{"background":"colour","background_colour":"#ff0000"}' 2>/dev/null
+ok "and so does a colour background" cmp -s "$CLIP" "$WORK/nomask2.yuyv"
+
+# A bad colour must fall back rather than fail the whole pipeline.
+ok "an unparseable background colour falls back" \
+    "$BIN" pipe --in="$CLIP" --out="$WORK/badcol.yuyv" --size=${W}x${H} \
+        --settings='{"background":"colour","background_colour":"chartreuse"}'
+
+if [[ "$BUILT" == "false" ]]; then
+    no "--segment is refused when the feature is not built in" \
+        "$BIN" pipe --in="$CLIP" --size=${W}x${H} --segment
+fi
+
 # ── what was not checked ─────────────────────────────────────────────────────
 if [[ -e /dev/video0 ]]; then
     printf '  \033[33mnote\033[0m /dev/video0 exists but opening a camera is not exercised here\n'

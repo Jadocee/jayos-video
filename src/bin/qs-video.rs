@@ -6,6 +6,7 @@
 //!     qs-video get                the effect settings in force
 //!     qs-video set KEY VALUE      change one of them
 //!     qs-video reset              turn every effect off
+//!     qs-video segment            whether the background effects can work
 //!     qs-video pipe               run the pipeline over files, with no daemon
 //!
 //! WHAT THIS IS
@@ -40,7 +41,7 @@
 use qs_core::{cli::Args, emit, store};
 use qs_video::control;
 use qs_video::effect::Settings;
-use qs_video::pipe::{Engine, RawSink, RawSource, Shape};
+use qs_video::pipe::{Engine, Masker, RawSink, RawSource, Shape};
 use qs_video::pixel;
 use qs_video::v4l2::abi::{self, fourcc_name};
 use qs_video::v4l2::dev::{Device, Direction};
@@ -386,8 +387,34 @@ fn pipe(args: &Args) -> ExitCode {
         _ => None,
     };
 
+    // The model, when asked for and built in.
+    #[cfg(feature = "segmentation")]
+    let mut inline = if args.has("segment") {
+        match qs_video::segment::Segmenter::load(&qs_video::segment::model_path()) {
+            Ok(s) => Some(InlineMasker(s)),
+            Err(e) => return emit::failure(e),
+        }
+    } else {
+        None
+    };
+    #[cfg(not(feature = "segmentation"))]
+    if args.has("segment") {
+        return emit::failure(
+            "this qs-video was built without --features segmentation; \
+             see docs/CAMERA.md",
+        );
+    }
+
     let mut engine = Engine::new(out_fourcc);
-    match engine.run(&mut source, &mut sink, &settings, limit) {
+    #[cfg(feature = "segmentation")]
+    let masker: Option<&mut dyn Masker> = match inline.as_mut() {
+        Some(m) => Some(m),
+        None => None,
+    };
+    #[cfg(not(feature = "segmentation"))]
+    let masker: Option<&mut dyn Masker> = None;
+
+    match engine.run_with(&mut source, &mut sink, &settings, limit, masker) {
         Ok(counts) => {
             // To stderr, because stdout may BE the video.
             eprintln!(
@@ -430,6 +457,42 @@ fn load_settings(args: &Args) -> Result<Settings, String> {
 
 // ── set ──────────────────────────────────────────────────────────────────────
 
+// ── segmentation ─────────────────────────────────────────────────────────────
+
+/// Whether the background effects can work, and what is missing when they
+/// cannot.
+///
+/// Answered WITHOUT the daemon, because the two things that stop it working --
+/// a binary built without the feature and a model file that is not there -- are
+/// both facts about this machine rather than about a running process. Somebody
+/// whose background blur does nothing should be able to find out why without
+/// first getting the daemon to start.
+fn segment_report() -> ExitCode {
+    emit::json(&qs_video::segment::Report::absent())
+}
+
+/// Runs the model inline, one frame at a time, for `pipe --segment`.
+///
+/// Synchronous, unlike the daemon's, and deliberately: `pipe` is not real time,
+/// so a mask per frame is exactly what somebody comparing settings against a
+/// recording wants -- no reuse, no temporal blend from a previous run, the same
+/// answer every time it is run on the same file.
+#[cfg(feature = "segmentation")]
+struct InlineMasker(qs_video::segment::Segmenter);
+
+#[cfg(feature = "segmentation")]
+impl Masker for InlineMasker {
+    fn mask(&mut self, frame: &qs_video::pixel::Frame) -> Option<qs_video::mask::Mask> {
+        match self.0.mask(frame) {
+            Ok(m) => Some(m),
+            Err(e) => {
+                eprintln!("qs-video: {e}");
+                None
+            }
+        }
+    }
+}
+
 fn set(args: &Args) -> ExitCode {
     let (Some(key), Some(value)) = (args.positional(1), args.positional(2)) else {
         return emit::failure("usage: qs-video set KEY VALUE");
@@ -441,7 +504,8 @@ fn set(args: &Args) -> ExitCode {
 
 fn main() -> ExitCode {
     let args = Args::from_env();
-    let known = ["in", "out", "size", "format", "out-format", "frames", "settings", "live"];
+    let known =
+        ["in", "out", "size", "format", "out-format", "frames", "settings", "live", "segment"];
     if let Some(code) = args.reject_unknown(&known) {
         return code;
     }
@@ -453,11 +517,12 @@ fn main() -> ExitCode {
         "get" => relay("get"),
         "set" => set(&args),
         "reset" => relay("reset"),
+        "segment" => segment_report(),
         "pipe" => pipe(&args),
         other => emit::unknown_command(
             "qs-video",
             other,
-            &["devices", "probe", "status", "get", "set", "reset", "pipe"],
+            &["devices", "probe", "status", "get", "set", "reset", "segment", "pipe"],
         ),
     }
 }

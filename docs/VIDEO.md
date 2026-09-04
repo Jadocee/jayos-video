@@ -95,6 +95,10 @@ is saving.
 | `blur` | 0–100 | privacy. Scaled to the frame's height |
 | `pixelate` | 0–100 | privacy, cheaper |
 | `privacy` | `off`, `black`, `freeze` | an override: replaces the picture |
+| `background` | `off`, `blur`, `colour` | needs a segmentation model — see below |
+| `background_blur` | 0–100 | how hard to blur the background |
+| `background_colour` | `#rrggbb` | the colour when `background` is `colour` |
+| `background_feather` | 0–100 | how far to soften the mask's edge |
 
 **Why it is `tint` and not `temperature`.** The camera's own
 `V4L2_CID_WHITE_BALANCE_TEMPERATURE` takes a real Kelvin value and the sensor
@@ -125,7 +129,7 @@ are pretending to be at their desk. `black` is unambiguous.
 ## The order things happen in
 
 ```
-sharpen  ->  zoom/pan  ->  mirror/flip  ->  colour  ->  pixelate  ->  blur  ->  privacy
+sharpen -> zoom/pan -> mirror/flip -> colour -> background -> pixelate -> blur -> privacy
 ```
 
 **Sharpen first**, because it is a lens correction whose radius belongs to the
@@ -143,9 +147,16 @@ and would change when you zoomed.
 not linear, so applying a midtone curve to an already-averaged pixel gives a
 different and slightly wrong picture, whose wrongness varies with local contrast.
 
-**Blur last**, so privacy can destroy detail that sharpening put back. The other
-order would let the sharpener re-amplify what a privacy blur left behind, which
-is a privacy failure and not just an aesthetic one.
+**Background after colour**, because the background is built *from* the frame
+and should carry the same correction the foreground does — a blurred background
+that missed the brightness slider looks like a different photograph. And after
+the geometry, because the mask is composited against the frame as it will be
+published.
+
+**Blur last**, so privacy can destroy detail that sharpening put back — or that
+a background blur left. The other order would let the sharpener re-amplify what
+a privacy blur removed, which is a privacy failure and not just an aesthetic
+one.
 
 **Privacy short-circuits.** Nothing before it is computed when it is on.
 
@@ -190,11 +201,85 @@ message saying so rather than silently misread.
 
 ---
 
+## The background effects
+
+`background` blurs or replaces everything that is not a person. That needs to
+know which pixels those are, which needs a segmentation model — and that is the
+one part of this you have to opt into.
+
+### Why it is opt-in
+
+`tract`, the inference engine, brings **119 transitive crates** into a workspace
+that has eight, adds about **three minutes** to a thirty-second release build,
+and produces a **17 MB binary** against 778 MB for all forty helpers together.
+Somebody who wants a mirrored, zoomed, privacy-blurred webcam — everything above
+this section — should not compile an inference engine to get it.
+
+```
+QS_VIDEO_SEGMENTATION=1 ./install.sh --apply
+```
+
+Then the model, once. It is not in the repository: 462 KB of Apache-2.0 weights
+would have to be licensed, attributed and kept in step, and downloading it is a
+step you take deliberately.
+
+```
+curl -Lo ~/.local/state/quickshell/video/selfie-segmentation.onnx   https://huggingface.co/onnx-community/mediapipe_selfie_segmentation_landscape/resolve/main/onnx/model.onnx
+```
+
+`qs-video segment` says whether both halves are in place:
+
+```json
+{"built_in": true, "model_present": true, "model_path": "...", "running": false}
+```
+
+**With either half missing, the background settings do nothing and the picture
+is left alone.** Not blurred, not replaced — untouched. Treating a missing mask
+as "everything is background" would blur the person too, which is a far worse
+answer than doing nothing, and it is also what happens for the first second
+after the daemon starts.
+
+### The model is the published file, unmodified
+
+It does not load as-is: it declares a symbolic `batch_size` and 145 stale
+`value_info` entries, and tract refuses to unify the symbol with 1. `qs-video`
+rewrites it in memory at load time rather than asking you to preprocess it, so
+what you download stays byte for byte what was published. You will see it say so
+once at startup.
+
+### What it costs
+
+Measured on the same slow machine as the table above. MediaPipe Selfie
+Segmentation, 256×144 landscape input:
+
+| | ms |
+|---|---|
+| one inference | 19–21 |
+| background colour, end to end, **serial** | ~27 |
+| background blur, end to end, **serial** | ~34–41 |
+
+**tract is single-threaded** — one thread, `cpu/wall = 1.00` — and so is the
+video loop, so the model does not come out of the frame budget. It runs on its
+own thread and the loop uses the newest mask it has. What is left on the video
+thread is about **7 ms** for a colour background and **17 ms** for a blurred
+one, against 33. Three of four cores are idle during inference either way.
+
+The masks are averaged across time, which is what removes the shimmer along the
+shoulders that every background-blur implementation has to deal with — and it is
+also why a mask that is a frame or two old is invisible, which is what makes the
+asynchronous design correct rather than merely convenient.
+
+The **landscape** model, not the square one: 16:9 matches the webcam so the
+picture is not squashed on the way in, and it is half the pixels — 19 ms against
+39.9.
+
+---
+
 ## What is not here
 
-**Background blur and background replacement.** Both need to know which pixels
-are a person, which needs a segmentation model. The whole-frame `blur` above is
-privacy, not videoconferencing polish, and is honest about being one.
+**Background images.** A photograph behind you needs an image decoder — another
+dependency, for a feature that is a flat colour with extra steps unless the
+image is chosen well. `colour` is here; a picture is not.
 
 **MJPEG cameras.** The pipeline reads uncompressed formats only. Every webcam
 offers YUYV at 720p; some offer *only* MJPEG at 1080p, and on those the daemon

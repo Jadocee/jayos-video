@@ -40,13 +40,20 @@
 //! 6. PRIVACY, last, because it is not an effect but an override: it replaces
 //!    the picture, and nothing before it needs computing when it is on.
 //!
-//! WHAT IS DELIBERATELY NOT HERE
+//! THE BACKGROUND EFFECTS ARE HERE AND THE MODEL IS NOT.
 //!
-//! Background blur and background replacement. Both need to know which pixels
-//! are a person, which needs a segmentation model, which is a separate piece of
-//! work with a separate cost. A whole-frame blur is a different feature that
-//! happens to share a slider name -- it is privacy, not videoconferencing
-//! polish -- and it is honest about being one.
+//! `background` blurs or replaces everything that is not a person, which needs
+//! to know which pixels those are -- a segmentation model. The model lives in
+//! `segment.rs`, behind a feature flag, and this file never learns it exists:
+//! it is handed a [`Mask`] and composites with it. Everything about the result
+//! that can be wrong -- the upsampling, the feathering, the blend, what happens
+//! before the first mask arrives -- is arithmetic over that plane, and is
+//! tested on a machine with no model compiled in.
+//!
+//! `blur` and `background` are different features that share a word. `blur`
+//! is privacy: it destroys the whole picture, needs no model, and is honest
+//! about being a blur. `background` is videoconferencing polish and depends on
+//! a model being built in and having answered.
 //!
 //! Ninety- and two-hundred-seventy-degree rotation. They transpose the frame,
 //! and the virtual device's format was negotiated with a width and a height
@@ -73,6 +80,11 @@
 //! | sharpen             |      4.1 |         - |
 //! | blur, hardest       |     12.7 |      29.9 |
 //! | every one at once   |     21.2 |      50.0 |
+//! | background colour   |      7.0 |         - |
+//! | background blur     |     17.0 |         - |
+//!
+//! The last two exclude the segmentation model, which runs on its own thread --
+//! see `segment.rs` for why that is sound and what the model costs.
 //!
 //! Read the last row honestly: at 1080p, everything on at once does not hold
 //! thirty frames a second on one core, and frames will be dropped. Every
@@ -102,6 +114,7 @@
 //! `docs/CAMERA.md` does, is: use the camera's own control when it has one, and
 //! these when it does not.
 
+use crate::mask::{self, Mask};
 use crate::pixel::{clamp8, Frame, NEUTRAL};
 use serde::{Deserialize, Serialize};
 
@@ -178,8 +191,37 @@ pub struct Settings {
     /// 0 to 100, likewise.
     pub pixelate: i32,
 
+    /// What to do with everything that is not a person.
+    ///
+    /// Needs a segmentation model, so it does nothing at all in a build without
+    /// one -- and the daemon says so rather than silently ignoring it.
+    pub background: Background,
+    /// How hard to blur the background, when `background` is `blur`. Scaled to
+    /// the frame's height like every other radius here.
+    pub background_blur: i32,
+    /// The colour used when `background` is `colour`, as `#rrggbb`.
+    pub background_colour: String,
+    /// How far to soften the mask's edge, 0 to 100.
+    ///
+    /// A blur of the MASK rather than of the picture: it widens the band where
+    /// foreground fades into background, which is the difference between depth
+    /// of field and a cut-out.
+    pub background_feather: i32,
+
     /// The override.
     pub privacy: Privacy,
+}
+
+/// What replaces the background.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Background {
+    #[default]
+    Off,
+    /// Blur it, leaving the person sharp.
+    Blur,
+    /// A flat colour.
+    Colour,
 }
 
 impl Default for Settings {
@@ -198,6 +240,10 @@ impl Default for Settings {
             sharpen: 0,
             blur: 0,
             pixelate: 0,
+            background: Background::Off,
+            background_blur: 60,
+            background_colour: "#303034".into(),
+            background_feather: 30,
             privacy: Privacy::Off,
         }
     }
@@ -240,6 +286,19 @@ impl Settings {
         self.sharpen = self.sharpen.clamp(0, 100);
         self.blur = self.blur.clamp(0, 100);
         self.pixelate = self.pixelate.clamp(0, 100);
+        self.background_blur = self.background_blur.clamp(0, 100);
+        self.background_feather = self.background_feather.clamp(0, 100);
+        // An unparseable colour becomes the default rather than failing the
+        // whole settings load: one bad hex string should not take the pipeline
+        // down, and the value it falls back to is visible enough to notice.
+        if crate::mask::parse_colour(&self.background_colour).is_none() {
+            self.background_colour = "#303034".into();
+        }
+    }
+
+    /// Whether this asks for something a segmentation model has to provide.
+    pub fn wants_mask(&self) -> bool {
+        self.background != Background::Off && self.privacy == Privacy::Off
     }
 
     /// Whether this would change the picture at all.
@@ -267,6 +326,21 @@ pub struct Pipeline {
     plane: Vec<u8>,
     /// The last frame delivered, for `Privacy::Freeze`.
     held: Option<Frame>,
+    /// The most recent mask, upsampled to the frame and smoothed across time.
+    ///
+    /// Held here rather than passed in, because the temporal average is state:
+    /// the whole point is that this frame's mask depends on the last one's.
+    held_mask: Mask,
+    /// The newest mask, feathered, before it is averaged into `small_mask`.
+    fresh_mask: Mask,
+    /// The temporally-averaged mask, at the MODEL's resolution.
+    ///
+    /// The average is kept small and upsampled per frame rather than kept
+    /// large: see the note in `background` for the seven milliseconds that
+    /// buys.
+    small_mask: Mask,
+    /// The background, built per frame and composited through the mask.
+    background: Frame,
     /// 256 entries: brightness, contrast and gamma folded into one table.
     luma: [u8; 256],
     /// What `luma` was built for, so it is rebuilt only when it changes.
@@ -290,6 +364,10 @@ impl Pipeline {
         let mut p = Pipeline {
             scratch: Frame::blank(0, 0),
             plane: Vec::new(),
+            held_mask: Mask::default(),
+            fresh_mask: Mask::default(),
+            small_mask: Mask::default(),
+            background: Frame::blank(0, 0),
             held: None,
             luma: [0; 256],
             // Not (0,0,0): that is a real setting, and leaving the cache
@@ -301,8 +379,21 @@ impl Pipeline {
         p
     }
 
-    /// Run the chain over `frame`, in place.
+    /// Run the chain over `frame`, in place, with no segmentation mask.
+    ///
+    /// Every background effect is skipped -- there is nothing to composite
+    /// against. That is the honest behaviour for a build without a model and
+    /// for the frames before the first mask arrives.
     pub fn apply(&mut self, s: &Settings, frame: &mut Frame) {
+        self.apply_with_mask(s, frame, None);
+    }
+
+    /// Run the chain over `frame`, using `mask` for the background effects.
+    ///
+    /// `mask` is at the MODEL's resolution, not the frame's -- upsampling and
+    /// smoothing it is this function's job, because both depend on state it
+    /// owns.
+    pub fn apply_with_mask(&mut self, s: &Settings, frame: &mut Frame, mask: Option<&Mask>) {
         debug_assert!(frame.is_consistent());
 
         // PRIVACY SHORT-CIRCUITS, both kinds. It is an override rather than an
@@ -356,6 +447,21 @@ impl Pipeline {
         if s.saturation != 0 || s.tint != 0 {
             chroma(s.saturation, s.tint, frame);
         }
+        // THE BACKGROUND, BEFORE THE PRIVACY EFFECTS AND AFTER EVERYTHING ELSE.
+        //
+        // After the geometry, because the mask is composited against the frame
+        // as it will be published and a mask upsampled to a pre-zoom frame
+        // would be in the wrong place. After the colour, because the background
+        // is built FROM the frame and should carry the same correction the
+        // foreground does -- a blurred background that missed the brightness
+        // slider looks like a different photograph.
+        //
+        // Before pixelate and blur, because those are privacy: whatever the
+        // background is, a privacy blur is entitled to destroy it.
+        if s.background != Background::Off {
+            self.background(s, frame, mask);
+        }
+
         if s.pixelate > 0 {
             pixelate(s.pixelate, frame);
         }
@@ -363,6 +469,71 @@ impl Pipeline {
             self.blur(s.blur, frame);
         }
         self.hold(frame);
+    }
+
+    /// Blur or replace everything the mask does not call a person.
+    ///
+    /// NO MASK MEANS NO CHANGE, and that is the important case rather than an
+    /// edge one. It covers a build with no model, the seconds before the first
+    /// inference finishes, and a model that has stopped answering. The
+    /// alternative -- treating a missing mask as "all background" -- would blur
+    /// or replace the entire picture including the person, which is a far worse
+    /// answer than doing nothing.
+    fn background(&mut self, s: &Settings, frame: &mut Frame, mask: Option<&Mask>) {
+        // SMOOTHED AND FEATHERED AT THE MODEL'S RESOLUTION, THEN UPSAMPLED.
+        //
+        // Both operations were done the other way round at first, on the
+        // upsampled mask, and it cost about 7 ms a frame at 720p -- two extra
+        // passes over 921,600 samples instead of two over 36,864, a factor of
+        // twenty-five for no visible gain. Bilinear upsampling smooths anyway,
+        // so feathering before it lands in the same place; and a temporal
+        // average of the small masks is the same average, computed on the data
+        // that actually differs between frames.
+        //
+        // What it costs is granularity: a radius of one small sample becomes
+        // five output pixels at 720p, so the feather slider moves in steps
+        // rather than continuously. That is invisible on a soft edge and worth
+        // the seven milliseconds.
+        if let Some(m) = mask {
+            if m.is_consistent() && m.width > 0 && m.height > 0 {
+                self.fresh_mask.width = m.width;
+                self.fresh_mask.height = m.height;
+                self.fresh_mask.data.clear();
+                self.fresh_mask.data.extend_from_slice(&m.data);
+                mask::feather(&mut self.fresh_mask, s.background_feather, &mut self.plane);
+                // A third of the way toward the new mask each time. See
+                // `mask::blend_in` for why the average exists at all.
+                mask::blend_in(&mut self.small_mask, &self.fresh_mask, 85);
+                mask::upscale(&self.small_mask, frame.width, frame.height, &mut self.held_mask);
+            }
+        }
+        if self.held_mask.width != frame.width || self.held_mask.height != frame.height {
+            return;
+        }
+
+        self.background.reshape(frame.width, frame.height);
+        match s.background {
+            Background::Blur => {
+                self.background.y.copy_from_slice(&frame.y);
+                self.background.u.copy_from_slice(&frame.u);
+                self.background.v.copy_from_slice(&frame.v);
+                let mut bg = std::mem::take(&mut self.background);
+                self.blur(s.background_blur, &mut bg);
+                self.background = bg;
+            }
+            Background::Colour => {
+                let rgb = mask::parse_colour(&s.background_colour)
+                    .unwrap_or(mask::DEFAULT_BACKGROUND);
+                mask::fill(&mut self.background, rgb);
+            }
+            Background::Off => return,
+        }
+        // Taken out and put back so the borrow checker can see that compositing
+        // reads the background and writes the frame, which are different
+        // buffers on the same struct.
+        let bg = std::mem::take(&mut self.background);
+        mask::composite(frame, &bg, &self.held_mask);
+        self.background = bg;
     }
 
     /// Remember this frame, in case privacy is turned on next.

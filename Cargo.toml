@@ -17,6 +17,35 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 libc = { workspace = true }
 
+# Segmentation is OPT-IN, and the numbers are the argument. tract-onnx brings
+# 119 transitive crates into a workspace that has eight, adds about three
+# minutes to a thirty-second release build, and produces a 17 MB binary against
+# 778 MB for all forty existing helpers together. Somebody who wants a
+# mirrored, zoomed, privacy-blurred webcam should not compile an inference
+# engine to get it.
+#
+# Everything about what a mask is FOR -- upsampling, feathering, compositing,
+# what happens before the first one arrives -- is in `mask.rs`, compiled and
+# tested either way. This feature adds only the part that produces one.
+[features]
+default = []
+segmentation = ["dep:tract-onnx"]
+
+# THE LOCK CARRIES A PIN FOR THIS, and it is not optional.
+#
+# tract reaches `liquid-core` -- a templating engine, inside an inference
+# library -- which reaches `kstring`, whose 2.0.4 requires rustc 1.96 while
+# this workspace builds on 1.94.1. Cargo resolves optional dependencies whether
+# or not the feature is on, so WITHOUT the pin the whole workspace stops
+# building the moment this line exists, feature or no feature.
+#
+# `cargo update -p kstring --precise 2.0.2` is what put it in Cargo.lock. If
+# that entry is ever lost, every crate here fails to build with an error naming
+# a package nothing in this repository asked for.
+[dependencies.tract-onnx]
+version = "0.21"
+optional = true
+
 [lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
 

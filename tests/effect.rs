@@ -17,7 +17,8 @@
 //!     averages fewer samples there, and the result is a frame with a lighter
 //!     or darker band around it that nobody notices until they look for it.
 
-use qs_video::effect::{blur_radius, box_blur_plane, pixel_block, Pipeline, Privacy, Settings};
+use qs_video::effect::{blur_radius, box_blur_plane, pixel_block, Background, Pipeline,
+                       Privacy, Settings};
 use qs_video::pixel::{Frame, NEUTRAL};
 
 fn picture(w: usize, h: usize) -> Frame {
@@ -447,7 +448,12 @@ fn every_effect_leaves_the_frame_consistent() {
         let mut all = Settings {
             zoom: 180, pan_x: 20, pan_y: 20, mirror: true, flip: true,
             brightness: 20, contrast: 20, gamma: 20, saturation: 20, tint: 20,
-            sharpen: 40, blur: 40, pixelate: 30, privacy: Privacy::Off,
+            sharpen: 40, blur: 40, pixelate: 30,
+            background: Background::Off,
+            background_blur: 60,
+            background_colour: "#303034".into(),
+            background_feather: 30,
+            privacy: Privacy::Off,
         };
         all.clamp();
         let mut f = picture(w, h);

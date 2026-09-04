@@ -23,6 +23,7 @@ use std::io::{self, Read, Write};
 use std::path::Path;
 
 use crate::effect::{Pipeline, Settings};
+use crate::mask::Mask;
 use crate::pixel::{self, Frame};
 use crate::v4l2::abi::fourcc_name;
 use crate::v4l2::capture::{Capture, FRAME_TIMEOUT};
@@ -53,6 +54,18 @@ pub trait Source {
     fn ended(&self) -> bool {
         false
     }
+}
+
+/// Something that can say where the person is.
+///
+/// A TRAIT, so `pipe.rs` never learns what a neural network is. The daemon's
+/// implementation hands frames to a thread; `qs-video pipe --segment` runs the
+/// model inline; a test's returns a shape it made up. All three drive the same
+/// compositing code, which is the point.
+pub trait Masker {
+    /// The mask for this frame, at whatever resolution the masker works in, or
+    /// `None` when it has no answer yet.
+    fn mask(&mut self, frame: &Frame) -> Option<Mask>;
 }
 
 /// Somewhere frames go.
@@ -259,6 +272,17 @@ impl Engine {
         sink: &mut dyn Sink,
         settings: &Settings,
     ) -> io::Result<Turn> {
+        self.turn_with(source, sink, settings, None)
+    }
+
+    /// The same, with something that can produce a segmentation mask.
+    pub fn turn_with(
+        &mut self,
+        source: &mut dyn Source,
+        sink: &mut dyn Sink,
+        settings: &Settings,
+        masker: Option<&mut dyn Masker>,
+    ) -> io::Result<Turn> {
         if !source.read(&mut self.raw)? {
             if source.ended() {
                 return Ok(Turn::Ended);
@@ -274,7 +298,13 @@ impl Engine {
             self.last_error = Some(e.to_string());
             return Ok(Turn::Dropped);
         }
-        self.fx.apply(settings, &mut self.frame);
+        // Asked for BEFORE the effects, so the model sees the camera's picture
+        // rather than a zoomed and colour-corrected one.
+        let mask = match masker {
+            Some(m) if settings.wants_mask() => m.mask(&self.frame),
+            _ => None,
+        };
+        self.fx.apply_with_mask(settings, &mut self.frame, mask.as_ref());
         if let Err(e) = pixel::encode(self.out_fourcc, &self.frame, &mut self.encoded) {
             self.counts.undecodable += 1;
             self.last_error = Some(e.to_string());
@@ -301,13 +331,32 @@ impl Engine {
         settings: &Settings,
         limit: Option<u64>,
     ) -> io::Result<Counts> {
+        self.run_with(source, sink, settings, limit, None)
+    }
+
+    /// The same, with a masker.
+    pub fn run_with(
+        &mut self,
+        source: &mut dyn Source,
+        sink: &mut dyn Sink,
+        settings: &Settings,
+        limit: Option<u64>,
+        mut masker: Option<&mut dyn Masker>,
+    ) -> io::Result<Counts> {
         loop {
+            // Reborrowed each turn rather than moved: the option owns a unique
+            // reference, and `as_deref_mut` would hand it away on the first
+            // iteration.
+            let this_turn: Option<&mut dyn Masker> = match masker {
+                Some(ref mut m) => Some(&mut **m),
+                None => None,
+            };
             if let Some(n) = limit {
                 if self.counts.published >= n {
                     break;
                 }
             }
-            match self.turn(source, sink, settings)? {
+            match self.turn_with(source, sink, settings, this_turn)? {
                 Turn::Ended => break,
                 // A file source that returns Idle would spin; only a device
                 // does that, and a device's read already waited a timeout.
