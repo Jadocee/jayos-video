@@ -162,9 +162,22 @@ different and slightly wrong picture, whose wrongness varies with local contrast
 
 **Background after colour**, because the background is built *from* the frame
 and should carry the same correction the foreground does — a blurred background
-that missed the brightness slider looks like a different photograph. And after
-the geometry, because the mask is composited against the frame as it will be
-published.
+that missed the brightness slider looks like a different photograph.
+
+It runs after the geometry too, and that costs something: **the mask has to be
+put through the same geometry**. The model is given the camera's picture before
+any effect runs, which is what it was trained on, so the mask it returns
+describes the *source* frame — and by the time it is composited the frame has
+been zoomed, panned, mirrored and flipped out from under it. Without matching
+the two, turning on mirror and a background blur together blurs the *person* and
+leaves the background sharp, because the mask still says the left half is the
+person and the person is now on the right.
+
+**A mask that stops arriving expires**, after about a second. A stale outline is
+worse than no effect: it is wrong about where the person is and confident about
+it. Switching the background off forgets the outline too, so turning it back on
+starts from a fresh one rather than from wherever you were standing a minute
+ago.
 
 **Blur last**, so privacy can destroy detail that sharpening put back — or that
 a background blur left. The other order would let the sharpener re-amplify what

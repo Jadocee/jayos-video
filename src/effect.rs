@@ -333,6 +333,12 @@ pub struct Pipeline {
     held_mask: Mask,
     /// The newest mask, feathered, before it is averaged into `small_mask`.
     fresh_mask: Mask,
+    /// Whether `small_mask` holds anything worth compositing. Not
+    /// `small_mask.width > 0`: a mask is only meaningful once one has arrived,
+    /// and an empty one and a never-set one look the same from the outside.
+    have_mask: bool,
+    /// Frames since the last mask arrived. See [`MASK_EXPIRES_AFTER`].
+    stale: u32,
     /// The temporally-averaged mask, at the MODEL's resolution.
     ///
     /// The average is kept small and upsampled per frame rather than kept
@@ -367,6 +373,8 @@ impl Pipeline {
             held_mask: Mask::default(),
             fresh_mask: Mask::default(),
             small_mask: Mask::default(),
+            have_mask: false,
+            stale: 0,
             background: Frame::blank(0, 0),
             held: None,
             luma: [0; 256],
@@ -424,6 +432,15 @@ impl Pipeline {
                 return;
             }
             Privacy::Off => {}
+        }
+
+        if s.background == Background::Off {
+            // Forget the outline. Turning the background back on must start
+            // from a fresh mask rather than from wherever the person was
+            // standing when it was last switched off -- and the model needs to
+            // load and run before there is a new one, so without this the
+            // first frames back are composited against a minute-old shape.
+            self.have_mask = false;
         }
 
         if s.sharpen > 0 {
@@ -494,6 +511,29 @@ impl Pipeline {
         // five output pixels at 720p, so the feather slider moves in steps
         // rather than continuously. That is invisible on a soft edge and worth
         // the seven milliseconds.
+        // A MASK THAT STOPS ARRIVING EXPIRES.
+        //
+        // The header above promises that no mask means no change, and lists "a
+        // model that has stopped answering" among the cases. It did not: the
+        // last mask was composited for as long as the daemon ran, so a person
+        // who walked away left their outline cut into the picture indefinitely.
+        // A stale shape is worse than no effect -- it is wrong about where the
+        // person is, and confidently.
+        //
+        // Thirty frames is about a second of video and decisively broken: the
+        // model answers in twenty milliseconds, so at thirty frames a second a
+        // mask arrives every frame or two. Nothing for thirty means the thread
+        // is gone, not that it is behind.
+        match mask {
+            Some(_) => self.stale = 0,
+            None => {
+                self.stale = self.stale.saturating_add(1);
+                if self.stale > MASK_EXPIRES_AFTER {
+                    self.have_mask = false;
+                }
+            }
+        }
+
         if let Some(m) = mask {
             if m.is_consistent() && m.width > 0 && m.height > 0 {
                 self.fresh_mask.width = m.width;
@@ -504,11 +544,45 @@ impl Pipeline {
                 // A third of the way toward the new mask each time. See
                 // `mask::blend_in` for why the average exists at all.
                 mask::blend_in(&mut self.small_mask, &self.fresh_mask, 85);
-                mask::upscale(&self.small_mask, frame.width, frame.height, &mut self.held_mask);
+                self.have_mask = true;
             }
         }
-        if self.held_mask.width != frame.width || self.held_mask.height != frame.height {
+        if !self.have_mask {
             return;
+        }
+
+        // THE MASK IS PUT THROUGH THE SAME GEOMETRY THE FRAME WAS.
+        //
+        // The model is given the camera's picture, before any effect runs --
+        // which is right, it is what the model was trained on. So the mask it
+        // returns describes the SOURCE frame, and by the time it is composited
+        // the frame has been zoomed, panned, mirrored and flipped out from
+        // under it.
+        //
+        // Without this the mask stays where the person WAS. Turn on mirror and
+        // a background blur together and the person is blurred while the
+        // background stays sharp, because the mask still says the left half is
+        // the person and the person is now on the right. Found by a review that
+        // wrote the test before reading the code.
+        //
+        // Only geometry, and only the geometry that runs BEFORE this point:
+        // sharpen and the colour rows move no pixels, and pixelate and blur
+        // come after.
+        mask::upscale(&self.small_mask, frame.width, frame.height, &mut self.held_mask);
+        let (w, h) = (frame.width, frame.height);
+        if s.zoom > 100 || s.pan_x != 0 || s.pan_y != 0 {
+            let (x0, y0, src_w, src_h) = crop_rect(s, w, h);
+            self.plane.clear();
+            self.plane.resize(w * h, 0);
+            sample_plane(&self.held_mask.data, w, h, &mut self.plane, w, h,
+                         x0, y0, src_w, src_h);
+            std::mem::swap(&mut self.held_mask.data, &mut self.plane);
+        }
+        if s.mirror {
+            mirror_plane(&mut self.held_mask.data, w, h);
+        }
+        if s.flip {
+            flip_plane(&mut self.held_mask.data, w, h);
         }
 
         self.background.reshape(frame.width, frame.height);
@@ -580,6 +654,10 @@ impl Pipeline {
 
     /// Crop to the zoom rectangle and scale it back to the full frame.
     ///
+    /// The rectangle itself comes from [`crop_rect`], which the MASK also uses:
+    /// a mask composited against a zoomed frame has to be zoomed the same way,
+    /// and two copies of this arithmetic is two chances for them to disagree.
+    ///
     /// Bilinear rather than nearest. Nearest is one lookup against four plus
     /// three interpolations, and it is also what makes a digitally-zoomed
     /// webcam look like a webcam from 2003: at 2x every output pixel is a
@@ -588,17 +666,7 @@ impl Pipeline {
     fn zoom(&mut self, s: &Settings, frame: &mut Frame) {
         let (w, h) = (frame.width, frame.height);
         let cw = frame.chroma_width();
-        // The source rectangle, in 16.16 fixed point so the chroma plane's
-        // half-width arithmetic does not accumulate a rounding error the luma
-        // plane does not have.
-        let zoom = s.zoom.max(100) as i64;
-        let src_w = (w as i64 * 100) / zoom;
-        let src_h = (h as i64 * 100) / zoom;
-        let slack_x = w as i64 - src_w;
-        let slack_y = h as i64 - src_h;
-        // pan is a percentage of the slack: -100 is hard against one edge.
-        let x0 = (slack_x * (s.pan_x as i64 + 100)) / 200;
-        let y0 = (slack_y * (s.pan_y as i64 + 100)) / 200;
+        let (x0, y0, src_w, src_h) = crop_rect(s, w, h);
 
         self.scratch.reshape(w, h);
         // Luma, at full resolution.
@@ -658,6 +726,46 @@ impl Pipeline {
             box_blur_plane(&mut frame.u, cw, h, cr, &mut self.plane);
             box_blur_plane(&mut frame.v, cw, h, cr, &mut self.plane);
         }
+    }
+}
+
+/// How many frames a mask may go unrefreshed before it is discarded.
+///
+/// See `Pipeline::background`. About a second at thirty frames a second, and
+/// the model answers roughly every frame, so reaching this means the
+/// segmentation thread has stopped rather than fallen behind.
+pub const MASK_EXPIRES_AFTER: u32 = 30;
+
+/// The source rectangle a zoom and pan select, in whole pixels.
+///
+/// Shared by the frame and by the segmentation mask. The mask is produced from
+/// the camera's picture, before any of this runs, so compositing it against a
+/// frame that has since been cropped and scaled requires cropping and scaling
+/// the mask by exactly the same amount -- and "exactly" is why this is one
+/// function rather than the same six lines written twice.
+fn crop_rect(s: &Settings, w: usize, h: usize) -> (i64, i64, i64, i64) {
+    let zoom = s.zoom.max(100) as i64;
+    let src_w = (w as i64 * 100) / zoom;
+    let src_h = (h as i64 * 100) / zoom;
+    let slack_x = w as i64 - src_w;
+    let slack_y = h as i64 - src_h;
+    // pan is a percentage of the slack: -100 is hard against one edge.
+    let x0 = (slack_x * (s.pan_x as i64 + 100)) / 200;
+    let y0 = (slack_y * (s.pan_y as i64 + 100)) / 200;
+    (x0, y0, src_w, src_h)
+}
+
+/// Reverse every row of one plane.
+fn mirror_plane(plane: &mut [u8], w: usize, h: usize) {
+    for row in 0..h {
+        plane[row * w..row * w + w].reverse();
+    }
+}
+
+/// Swap the rows of one plane top to bottom.
+fn flip_plane(plane: &mut [u8], w: usize, h: usize) {
+    for row in 0..h / 2 {
+        swap_rows(plane, w, row, h - 1 - row);
     }
 }
 
@@ -842,27 +950,22 @@ fn chroma(saturation: i32, tint: i32, frame: &mut Frame) {
     }
 }
 
-/// Left to right, both planes.
+/// Left to right, every plane.
 fn mirror(frame: &mut Frame) {
     let (w, h) = (frame.width, frame.height);
     let cw = frame.chroma_width();
-    for row in 0..h {
-        frame.y[row * w..row * w + w].reverse();
-        frame.u[row * cw..row * cw + cw].reverse();
-        frame.v[row * cw..row * cw + cw].reverse();
-    }
+    mirror_plane(&mut frame.y, w, h);
+    mirror_plane(&mut frame.u, cw, h);
+    mirror_plane(&mut frame.v, cw, h);
 }
 
 /// Top to bottom: a row swap, so no per-pixel work at all.
 fn flip(frame: &mut Frame) {
     let (w, h) = (frame.width, frame.height);
     let cw = frame.chroma_width();
-    for row in 0..h / 2 {
-        let other = h - 1 - row;
-        swap_rows(&mut frame.y, w, row, other);
-        swap_rows(&mut frame.u, cw, row, other);
-        swap_rows(&mut frame.v, cw, row, other);
-    }
+    flip_plane(&mut frame.y, w, h);
+    flip_plane(&mut frame.u, cw, h);
+    flip_plane(&mut frame.v, cw, h);
 }
 
 fn swap_rows(plane: &mut [u8], w: usize, a: usize, b: usize) {

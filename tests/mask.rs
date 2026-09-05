@@ -314,3 +314,179 @@ fn a_mask_at_the_models_resolution_is_upsampled_to_the_frame() {
     // The left edge kept its picture, the right edge became the background.
     assert_ne!(f.y[144 / 2 * 256], f.y[144 / 2 * 256 + 255]);
 }
+
+/// A picture whose left half is bright and right half is dark, with a mask that
+/// says the bright half is the person. Any geometry that moves one must move
+/// the other.
+fn split_pair(w: usize, h: usize) -> (Frame, Mask) {
+    let mut f = Frame::blank(w, h);
+    for row in 0..h {
+        for x in 0..w {
+            f.y[row * w + x] = if x < w / 2 { 235 } else { 16 };
+        }
+    }
+    (f, split_mask(w, h))
+}
+
+/// The luma the background fills with, for comparing against.
+fn background_luma() -> u8 {
+    let rgb = mask::parse_colour("#ff0000").unwrap();
+    qs_video::pixel::rgb_to_ycbcr(rgb[0], rgb[1], rgb[2]).0
+}
+
+fn with_background(s: Settings, f: &mut Frame, m: &Mask) {
+    Pipeline::new().apply_with_mask(&s, f, Some(m));
+}
+
+fn red_background(extra: Settings) -> Settings {
+    Settings {
+        background: Background::Colour,
+        background_colour: "#ff0000".into(),
+        background_feather: 0,
+        ..extra
+    }
+}
+
+#[test]
+fn a_mirror_moves_the_mask_with_the_picture() {
+    // THE BUG THIS IS FOR. The model is given the camera's picture, before any
+    // effect runs, so the mask describes the SOURCE frame. By the time it is
+    // composited the frame has been mirrored out from under it -- and without
+    // putting the mask through the same mirror, the mask still says the left
+    // half is the person while the person is now on the right. The result is a
+    // background effect that replaces the PERSON and keeps the background.
+    let (w, h) = (128usize, 72usize);
+    let (mut f, m) = split_pair(w, h);
+    with_background(red_background(Settings { mirror: true, ..Default::default() }), &mut f, &m);
+
+    let row = h / 2;
+    let bg = background_luma();
+    assert_ne!(f.y[row * w + w - 5], bg, "the mirrored person was replaced by the background");
+    assert_eq!(f.y[row * w + 4], bg, "the mirrored background was not replaced");
+}
+
+#[test]
+fn a_flip_moves_the_mask_with_the_picture() {
+    // The same, vertically. A mask that is not flipped keeps the person where
+    // they were rather than where they are.
+    let (w, h) = (64usize, 64usize);
+    let mut f = Frame::blank(w, h);
+    let mut m = Mask::new(w, h);
+    for row in 0..h {
+        for x in 0..w {
+            let top = row < h / 2;
+            f.y[row * w + x] = if top { 235 } else { 16 };
+            m.data[row * w + x] = if top { 255 } else { 0 };
+        }
+    }
+    with_background(red_background(Settings { flip: true, ..Default::default() }), &mut f, &m);
+
+    let bg = background_luma();
+    assert_ne!(f.y[(h - 3) * w + w / 2], bg, "the flipped person was replaced by the background");
+    assert_eq!(f.y[2 * w + w / 2], bg, "the flipped background was not replaced");
+}
+
+#[test]
+fn a_zoom_and_pan_move_the_mask_with_the_picture() {
+    // Panned hard left at 2x, the crop is entirely inside the person. Nothing
+    // should be replaced at all -- and with an untransformed mask, half of it
+    // would be.
+    let (w, h) = (128usize, 72usize);
+    let (mut f, m) = split_pair(w, h);
+    with_background(
+        red_background(Settings { zoom: 200, pan_x: -100, ..Default::default() }),
+        &mut f,
+        &m,
+    );
+
+    let bg = background_luma();
+    let replaced = f.y.iter().filter(|&&v| v == bg).count();
+    assert_eq!(replaced, 0, "the crop was all person, yet {replaced} pixels were replaced");
+}
+
+#[test]
+fn geometry_with_no_mask_still_changes_nothing() {
+    // The transforms are applied to the mask inside the background path, so a
+    // pipeline with the background off must not be touched by any of it.
+    let (w, h) = (64usize, 32usize);
+    let (want, _) = split_pair(w, h);
+    let mut got = want.clone();
+    let s = Settings { mirror: true, zoom: 150, ..Default::default() };
+    let mut with_mask = want.clone();
+    Pipeline::new().apply(&s, &mut got);
+    Pipeline::new().apply_with_mask(&s, &mut with_mask, Some(&split_mask(w, h)));
+    assert_eq!(got, with_mask, "a mask changed the picture with the background off");
+}
+
+#[test]
+fn a_mask_that_stops_arriving_expires() {
+    // effect.rs promises that no mask means no change, and names "a model that
+    // has stopped answering" as one of the cases it covers. It did not: the
+    // last mask was composited for as long as the daemon ran, so somebody who
+    // walked away left their outline cut into the picture indefinitely. A stale
+    // shape is worse than no effect, because it is wrong about where the person
+    // is and confident about it.
+    let (w, h) = (128usize, 72usize);
+    let mut p = Pipeline::new();
+    let s = red_background(Settings::default());
+    let bg = background_luma();
+
+    let (mut first, m) = split_pair(w, h);
+    p.apply_with_mask(&s, &mut first, Some(&m));
+    assert_eq!(first.y[(h / 2) * w + w - 5], bg, "the mask should be in effect at first");
+
+    // Then nothing, for longer than the mask may live.
+    let mut last = Frame::blank(2, 2);
+    for _ in 0..(qs_video::effect::MASK_EXPIRES_AFTER + 5) {
+        let (mut f, _) = split_pair(w, h);
+        p.apply_with_mask(&s, &mut f, None);
+        last = f;
+    }
+    let row = h / 2;
+    assert_ne!(last.y[row * w + w - 5], bg, "a mask from long ago was still cutting the picture up");
+    assert_eq!(last.y[row * w + 4], 235, "and the rest of the picture should be untouched");
+}
+
+#[test]
+fn a_mask_survives_a_frame_or_two_of_silence() {
+    // The expiry must not be so eager that the ordinary case -- the model
+    // taking two frames rather than one -- flickers the effect off and on.
+    let (w, h) = (128usize, 72usize);
+    let mut p = Pipeline::new();
+    let s = red_background(Settings::default());
+    let bg = background_luma();
+
+    let (mut f, m) = split_pair(w, h);
+    p.apply_with_mask(&s, &mut f, Some(&m));
+    for _ in 0..3 {
+        let (mut g, _) = split_pair(w, h);
+        p.apply_with_mask(&s, &mut g, None);
+        assert_eq!(g.y[(h / 2) * w + w - 5], bg, "the mask should still hold after a short gap");
+    }
+}
+
+#[test]
+fn turning_the_background_off_forgets_the_outline() {
+    // Otherwise the first frames after re-enabling are composited against
+    // wherever the person was standing when it was last switched off -- and
+    // the model has to load and run before there is a new one.
+    let (w, h) = (128usize, 72usize);
+    let mut p = Pipeline::new();
+    let on = red_background(Settings::default());
+    let off = Settings::default();
+    let bg = background_luma();
+
+    let (mut f, m) = split_pair(w, h);
+    p.apply_with_mask(&on, &mut f, Some(&m));
+
+    let (mut g, _) = split_pair(w, h);
+    p.apply_with_mask(&off, &mut g, None);
+
+    // Back on, with no mask yet.
+    let (mut back, _) = split_pair(w, h);
+    p.apply_with_mask(&on, &mut back, None);
+    assert_ne!(
+        back.y[(h / 2) * w + w - 5], bg,
+        "the first frame back was composited against the old outline"
+    );
+}
