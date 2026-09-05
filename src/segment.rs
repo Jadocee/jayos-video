@@ -2,7 +2,7 @@
 //!
 //! THE ONLY PART OF THIS CRATE THAT NEEDS A NEURAL NETWORK, and it is behind a
 //! feature flag for a reason worth stating in numbers. `tract-onnx` brings 119
-//! transitive crates into a workspace that has eight, adds about three minutes
+//! transitive crates into a workspace that has nine, adds about three minutes
 //! to a release build that currently takes thirty seconds, and produces a
 //! binary of around 17 MB against 778 MB for all forty existing helpers
 //! together. Somebody who wants a mirrored, zoomed, privacy-blurred webcam --

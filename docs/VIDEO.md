@@ -236,7 +236,7 @@ one part of this you have to opt into.
 ### Why it is opt-in
 
 `tract`, the inference engine, brings **119 transitive crates** into a workspace
-that has eight, adds about **three minutes** to a thirty-second release build,
+that has nine, adds about **three minutes** to a thirty-second release build,
 and produces a **17 MB binary** against 778 MB for all forty helpers together.
 Somebody who wants a mirrored, zoomed, privacy-blurred webcam — everything above
 this section — should not compile an inference engine to get it.
