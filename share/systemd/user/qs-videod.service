@@ -1,0 +1,32 @@
+[Unit]
+Description=Camera effects: read the webcam, apply effects, publish a virtual camera
+Documentation=https://github.com/jadocee/arch/blob/main/docs/CAMERA.md
+# The v4l2loopback module has to be loaded for there to be anywhere to publish.
+# Nothing here can load it -- that needs root -- so the daemon's own message
+# says how, and this unit simply fails to start until it has been done.
+After=graphical-session.target
+PartOf=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/qs-videod
+# Restart, because the two things that stop it are transient: the loopback
+# module being reloaded, and a resume that reset the USB bus. A camera merely
+# unplugged does NOT stop it -- the daemon treats that as a state and keeps
+# publishing a black frame -- so a restart here means something structural.
+Restart=on-failure
+RestartSec=5s
+# Five in a row and it stops trying. A daemon that cannot find a loopback
+# device will never find one without a person doing something, and a restart
+# loop in the journal is how that person fails to notice.
+StartLimitBurst=5
+StartLimitIntervalSec=120
+
+# The pipeline is a soft real-time loop with a 33ms budget per frame. Nice -5
+# rather than a real-time policy: missing a frame is a dropped frame, not a
+# fault, and an RT thread that spins on a wedged device is a machine that stops
+# responding.
+Nice=-5
+
+[Install]
+WantedBy=graphical-session.target
