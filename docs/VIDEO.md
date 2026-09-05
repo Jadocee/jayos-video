@@ -69,6 +69,19 @@ start the daemon before joining the call, not after.
 
 ## Using it
 
+**The control room has a Camera effects page**, next to Camera in the Devices
+group. It shows what the daemon is doing — which camera, which virtual device,
+frames a second — starts and stops it, and draws every setting below as a row.
+When the daemon is not running it says what *would* happen instead: which camera
+it found, which loopback node, and what is missing.
+
+It does not offer to *enable* the unit, only to start it. Enabling changes what
+happens at every login, and what it turns on holds the webcam for as long as it
+runs — the same reason the installer ships the unit without enabling it. The
+command is shown instead.
+
+Everything is also reachable from the command line:
+
 ```
 qs-video devices          every video node, and what each one is for
 qs-video probe /dev/video0   the formats, sizes and rates that camera offers
@@ -227,7 +240,9 @@ step you take deliberately.
 curl -Lo ~/.local/state/quickshell/video/selfie-segmentation.onnx   https://huggingface.co/onnx-community/mediapipe_selfie_segmentation_landscape/resolve/main/onnx/model.onnx
 ```
 
-`qs-video segment` says whether both halves are in place:
+The Camera effects page's Background section says which half is missing, in the
+section itself rather than as an error. `qs-video segment` answers the same
+question from a terminal:
 
 ```json
 {"built_in": true, "model_present": true, "model_path": "...", "running": false}
