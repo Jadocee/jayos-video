@@ -195,6 +195,47 @@ if [[ -x "$DAEMON" ]]; then
     no "qs-videod refuses an unknown flag" "$DAEMON" check --wobble=1
 fi
 
+# ── the verbs that take arguments ────────────────────────────────────────────
+#
+# `set` and `probe` were BOTH off by one -- `positional(1)` and `(2)` where
+# `qs_core::cli` counts from 0 after the subcommand -- so each fell straight
+# through to its own usage message and had never once worked. The whole
+# settings page's write path was dead, and nothing here noticed because the
+# suite only ever exercised the JSON verbs and `pipe`, none of which takes a
+# positional.
+#
+# The check cannot assert success: there is no daemon and no camera here. What
+# it CAN assert is that the argument was seen at all -- a verb that answers with
+# its own usage message did not get past parsing.
+usage_of() { "$BIN" "$@" 2>&1 | head -1; }
+
+case "$(usage_of set blur 60)" in
+    *"usage: qs-video set"*)
+        FAIL=$((FAIL + 1))
+        printf '  \033[31mfail\033[0m qs-video set KEY VALUE does not see its two arguments\n' ;;
+    *) PASS=$((PASS + 1)) ;;
+esac
+
+case "$(usage_of probe /dev/video0)" in
+    *"usage: qs-video probe"*)
+        FAIL=$((FAIL + 1))
+        printf '  \033[31mfail\033[0m qs-video probe DEV does not see its argument\n' ;;
+    *) PASS=$((PASS + 1)) ;;
+esac
+
+# And with the arguments genuinely missing, the usage message IS the right
+# answer -- otherwise the check above would pass on a verb that ignores them.
+case "$(usage_of set)" in
+    *"usage: qs-video set"*) PASS=$((PASS + 1)) ;;
+    *) FAIL=$((FAIL + 1))
+       printf '  \033[31mfail\033[0m qs-video set with no arguments should say how to use it\n' ;;
+esac
+case "$(usage_of probe)" in
+    *"usage: qs-video probe"*) PASS=$((PASS + 1)) ;;
+    *) FAIL=$((FAIL + 1))
+       printf '  \033[31mfail\033[0m qs-video probe with no argument should say how to use it\n' ;;
+esac
+
 # ── segmentation ─────────────────────────────────────────────────────────────
 #
 # The background effects need a model. What is checked here is the part that

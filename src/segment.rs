@@ -248,13 +248,39 @@ mod backend {
     }
 
     impl Worker {
+        /// Start the thread. THE MODEL IS LOADED ON IT, not here.
+        ///
+        /// The obvious spelling -- load, then spawn a thread around the loaded
+        /// model -- puts the load on the CALLER, and the caller is the video
+        /// loop. Measured on this machine: `spawn` blocked for 71-81 ms, so a
+        /// 4 ms frame became an 80 ms one, about two and a half frame periods
+        /// at thirty a second. And `tend_segmenter` drops the worker whenever
+        /// the background is switched off, so it was re-paid on every off-to-on
+        /// toggle rather than once per daemon -- a visible hitch in a live call
+        /// each time somebody changed their mind.
+        ///
+        /// Which made this file's own header false: it says the model runs on
+        /// its own thread and overlaps, and the single most expensive thing in
+        /// it did not.
+        ///
+        /// A load failure comes back over the mask channel, which is already
+        /// `Result<Mask, String>` and already reported. The cost is that a bad
+        /// model path is discovered one frame later rather than immediately,
+        /// which nobody can see.
         pub fn spawn(path: &Path) -> Result<Worker, String> {
-            let mut segmenter = Segmenter::load(path)?;
             let (to_model, frames) = mpsc::channel::<Frame>();
             let (masks, from_model) = mpsc::channel::<Result<Mask, String>>();
+            let path = path.to_path_buf();
             std::thread::Builder::new()
                 .name("qs-video-segment".into())
                 .spawn(move || {
+                    let mut segmenter = match Segmenter::load(&path) {
+                        Ok(s) => s,
+                        Err(e) => {
+                            let _ = masks.send(Err(e));
+                            return;
+                        }
+                    };
                     // Ends when the video loop drops its end of the channel,
                     // which is what happens when the daemon stops.
                     while let Ok(frame) = frames.recv() {

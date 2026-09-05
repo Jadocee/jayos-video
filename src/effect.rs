@@ -404,6 +404,21 @@ impl Pipeline {
     pub fn apply_with_mask(&mut self, s: &Settings, frame: &mut Frame, mask: Option<&Mask>) {
         debug_assert!(frame.is_consistent());
 
+        // FORGETTING THE OUTLINE COMES FIRST, BEFORE THE PRIVACY RETURN.
+        //
+        // `wants_mask` is false while privacy is on as well as while the
+        // background is off, and the daemon drops the segmenter in both cases
+        // -- so when privacy is switched off again there is no mask, the model
+        // has to load and run before there is one, and a held outline would be
+        // composited against those frames. Turn privacy on, move, turn it off:
+        // without this the first second is cut around where you used to be.
+        //
+        // Written as `!wants_mask()` rather than repeating the condition, so
+        // the two cannot drift.
+        if !s.wants_mask() {
+            self.have_mask = false;
+        }
+
         // PRIVACY SHORT-CIRCUITS, both kinds. It is an override rather than an
         // effect, so nothing before it needs computing -- and running the chain
         // and then discarding the result would be the most expensive way to
@@ -432,15 +447,6 @@ impl Pipeline {
                 return;
             }
             Privacy::Off => {}
-        }
-
-        if s.background == Background::Off {
-            // Forget the outline. Turning the background back on must start
-            // from a fresh mask rather than from wherever the person was
-            // standing when it was last switched off -- and the model needs to
-            // load and run before there is a new one, so without this the
-            // first frames back are composited against a minute-old shape.
-            self.have_mask = false;
         }
 
         if s.sharpen > 0 {

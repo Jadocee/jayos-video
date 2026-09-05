@@ -181,7 +181,13 @@ struct SizeInfo {
 }
 
 fn probe(args: &Args) -> ExitCode {
-    let Some(node) = args.positional(1) else {
+    // positional(0), not (1). `Args::positional` counts AFTER the subcommand,
+    // so for `qs-video probe /dev/video0` the node is index 0 -- which is what
+    // `qs-camera` does and what this got wrong. Both `probe` and `set` were off
+    // by one and had therefore never worked at all: every invocation fell
+    // through to its own usage message. Nothing caught it because the suite
+    // exercises the JSON verbs and `pipe`, neither of which takes a positional.
+    let Some(node) = args.positional(0) else {
         return emit::failure("usage: qs-video probe /dev/videoN");
     };
     let dev = match Device::open(Path::new(node), false) {
@@ -494,7 +500,10 @@ impl Masker for InlineMasker {
 }
 
 fn set(args: &Args) -> ExitCode {
-    let (Some(key), Some(value)) = (args.positional(1), args.positional(2)) else {
+    // 0 and 1. See the note in `probe`: this was 1 and 2, so `qs-video set`
+    // never reached the daemon and the whole settings page's write path was
+    // dead.
+    let (Some(key), Some(value)) = (args.positional(0), args.positional(1)) else {
         return emit::failure("usage: qs-video set KEY VALUE");
     };
     // Validated by the daemon, which owns the settings and knows the keys.

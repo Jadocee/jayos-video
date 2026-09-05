@@ -430,6 +430,13 @@ impl Daemon {
                     // -- whatever broke will break again in 33 milliseconds.
                     self.segment_error = Some(e);
                     self.segmenter = None;
+                    // AND THE MASK GOES WITH IT. Holding it meant
+                    // `MASK_EXPIRES_AFTER` could never fire: the pipeline only
+                    // counts staleness on frames it is given no mask, and this
+                    // handed it the same one forever. A dead segmenter left the
+                    // person's outline cut into the picture for as long as the
+                    // daemon ran.
+                    self.mask = None;
                 }
                 None => {}
             }
