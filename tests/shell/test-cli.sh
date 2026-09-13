@@ -35,6 +35,7 @@ fi
 
 PASS=0
 FAIL=0
+SKIP=0
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/qs-video-test.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
 
@@ -68,6 +69,14 @@ no() {
         PASS=$((PASS + 1))
     fi
 }
+
+# A case that could not run, which is neither a pass nor a failure. Without jq
+# this suite dropped `qs-video devices` and `qs-video status` into the grey
+# uncounted sentence at the else below, and ended green on a smaller run with a
+# smaller pass count and nothing saying why; install.sh's skips_within() has the
+# rest. No colour and a two-space gutter, so it lines up with fail above and
+# matches the `^  skip ` the installer greps for.
+skip() { printf '  skip %s\n' "$1"; SKIP=$((SKIP + 1)); }
 
 # ── a clip to work on ────────────────────────────────────────────────────────
 #
@@ -178,7 +187,7 @@ if command -v jq >/dev/null 2>&1; then
         fi
     done
 else
-    printf '  \033[90mnot checked: the JSON verbs, because jq is not installed\033[0m\n'
+    skip "the JSON verbs (qs-video devices, qs-video status) not exercised: jq is not installed"
 fi
 
 if [[ -x "$DAEMON" ]]; then
@@ -252,6 +261,13 @@ if command -v jq >/dev/null 2>&1; then
     fi
     BUILT=$(printf '%s' "$out" | jq -r '.built_in' 2>/dev/null)
 else
+    # Two things drop out of here, not one, and the second is invisible from
+    # this line: the segment report itself, and -- because BUILT never learns
+    # the answer -- the `--segment is refused when not built in` case at :291,
+    # whose `[[ "$BUILT" == "false" ]]` is simply false for "unknown". A sweep
+    # that converted only the obvious jq guard at :190 left both uncounted.
+    skip "the segmentation report not exercised: jq is not installed"
+    skip "and with it the refusal of --segment on a build without the feature"
     BUILT=unknown
 fi
 
@@ -285,8 +301,13 @@ else
     printf '  daemon socket -- this machine has no /dev/video and no v4l2loopback\033[0m\n'
 fi
 
+# A run that could not exercise a case has covered less than its pass count
+# suggests, so the number rides on the red line as well as the green one -- a
+# failing run is exactly when the missing coverage is worth knowing about.
+SKIPPED=""
+(( SKIP > 0 )) && SKIPPED=", $SKIP not exercised"
 if (( FAIL > 0 )); then
-    printf '  \033[31m%d passed, %d failed\033[0m\n' "$PASS" "$FAIL"
+    printf '  \033[31m%d passed, %d failed%s\033[0m\n' "$PASS" "$FAIL" "$SKIPPED"
     exit 1
 fi
-printf '  \033[32m%d passed\033[0m\n' "$PASS"
+printf '  \033[32m%d passed%s\033[0m\n' "$PASS" "$SKIPPED"
