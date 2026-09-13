@@ -75,7 +75,7 @@ no() {
 # uncounted sentence at the else below, and ended green on a smaller run with a
 # smaller pass count and nothing saying why; install.sh's skips_within() has the
 # rest. No colour and a two-space gutter, so it lines up with fail above and
-# matches the `^  skip( |$)` the installer greps for.
+# matches the `^  skip ` the installer greps for.
 skip() { printf '  skip %s\n' "$1"; SKIP=$((SKIP + 1)); }
 
 # ── a clip to work on ────────────────────────────────────────────────────────
@@ -261,6 +261,13 @@ if command -v jq >/dev/null 2>&1; then
     fi
     BUILT=$(printf '%s' "$out" | jq -r '.built_in' 2>/dev/null)
 else
+    # Two things drop out of here, not one, and the second is invisible from
+    # this line: the segment report itself, and -- because BUILT never learns
+    # the answer -- the `--segment is refused when not built in` case at :291,
+    # whose `[[ "$BUILT" == "false" ]]` is simply false for "unknown". A sweep
+    # that converted only the obvious jq guard at :190 left both uncounted.
+    skip "the segmentation report not exercised: jq is not installed"
+    skip "and with it the refusal of --segment on a build without the feature"
     BUILT=unknown
 fi
 
