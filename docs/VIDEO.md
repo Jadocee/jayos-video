@@ -237,7 +237,11 @@ one part of this you have to opt into.
 
 `tract`, the inference engine, brings **119 transitive crates** into a workspace
 that has nine, adds about **three minutes** to a thirty-second release build,
-and produces a **17 MB binary** against 778 MB for all forty helpers together.
+and produces a **17 MB binary** — against **50 MB for all 42 helpers together**,
+measured 2026-09-13 by summing `rust/target/release/qs-*`. An earlier draft of
+this sentence said 778 MB for forty helpers; neither number was reproducible
+from anything in the tree, and the corrected one makes the point *harder*, not
+softer: one opt-in feature would be a third of the entire shipped helper set.
 Somebody who wants a mirrored, zoomed, privacy-blurred webcam — everything above
 this section — should not compile an inference engine to get it.
 
