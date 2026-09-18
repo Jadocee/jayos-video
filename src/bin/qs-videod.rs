@@ -251,7 +251,7 @@ fn load_settings() -> Settings {
 fn save_settings(s: &Settings) -> std::io::Result<()> {
     let path = control::settings_path();
     if let Some(parent) = path.parent() {
-        control::ensure_private_dir(parent)?;
+        let _dir = control::ensure_private_dir(parent)?;
     }
     store::write_json(&path, s)
 }
