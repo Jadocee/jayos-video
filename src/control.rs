@@ -21,10 +21,11 @@
 //! `flock` for the life of the process, is the mutex; only its holder may
 //! conclude that a socket is debris.
 
+use std::ffi::CString;
 use std::fs;
 use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
+use std::os::fd::{AsRawFd, FromRawFd};
 use std::os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt};
-use std::os::unix::io::AsRawFd;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::time::Duration;
@@ -75,12 +76,17 @@ pub fn lock_path() -> PathBuf {
 /// rather than a shared one, because the two daemons deliberately share no
 /// module and a helper crate for four lines is the worse trade.
 ///
+/// The descriptor is returned so callers can do every later create, replace
+/// and unlink relative to it — `openat`, `unlinkat`, `fstatat`, `fchmodat` —
+/// and the check is atomic with every operation that follows, not just with
+/// the chmod.
+///
 /// `paths::run_dir` falls back to `/tmp/quickshell/<widget>` when
 /// `XDG_RUNTIME_DIR` is unset, which -- unlike the Sony daemon's fallback --
 /// carries no uid, so on a shared machine the name is reachable by anyone.
 /// That is `qs-core`'s to fix and is not fixed here; what IS fixed is that
 /// this function now refuses such a directory instead of chmodding it.
-pub fn ensure_private_dir(path: &std::path::Path) -> std::io::Result<()> {
+pub fn ensure_private_dir(path: &std::path::Path) -> std::io::Result<fs::File> {
     fs::DirBuilder::new().recursive(true).mode(0o700).create(path)?;
 
     let dir = match fs::OpenOptions::new()
@@ -120,7 +126,13 @@ pub fn ensure_private_dir(path: &std::path::Path) -> std::io::Result<()> {
         ));
     }
 
-    dir.set_permissions(fs::Permissions::from_mode(0o700))
+    dir.set_permissions(fs::Permissions::from_mode(0o700))?;
+    Ok(dir)
+}
+
+fn c_name(name: &str) -> std::io::Result<CString> {
+    CString::new(name.as_bytes())
+        .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "null in filename"))
 }
 
 /// Remove a leftover socket at `path` -- AND ONLY A SOCKET.
@@ -171,18 +183,36 @@ pub struct Bound {
 
 impl Bound {
     /// Become the daemon, or report who already is.
+    ///
+    /// Every file operation after `ensure_private_dir` is done relative to the
+    /// directory descriptor it returns — `openat`, `fstatat`, `unlinkat`,
+    /// `fchmodat` — so a swap of the directory between the check and the
+    /// operations cannot redirect them.  The socket is bound through
+    /// `/proc/self/fd/<N>/<socket_name>`, which the kernel resolves through the
+    /// descriptor, not the pathname.
     pub fn take() -> std::io::Result<Bound> {
         let run = paths::run_dir(WIDGET);
-        ensure_private_dir(&run)?;
+        let dir = ensure_private_dir(&run)?;
+        let dir_fd = dir.as_raw_fd();
 
-        let lock = fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .mode(0o600)
-            .open(lock_path())?;
-        // SAFETY: `lock` is an open file and the fd outlives the call.
+        let c_lock = c_name("daemon.lock")?;
+        // SAFETY: dir_fd is a valid directory descriptor; c_lock outlives the call.
+        let lock_fd = unsafe {
+            libc::openat(
+                dir_fd,
+                c_lock.as_ptr(),
+                libc::O_RDWR | libc::O_CREAT | libc::O_CLOEXEC,
+                0o600,
+            )
+        };
+        if lock_fd < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        let lock = unsafe { fs::File::from_raw_fd(lock_fd) };
+
+        // LOCK_NB: a daemon that waited would sit in the background forever
+        // behind a running one, which is worse than saying so.
+        // SAFETY: flock's only precondition is a valid descriptor.
         let rc = unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
         if rc != 0 {
             return Err(std::io::Error::new(
@@ -192,10 +222,47 @@ impl Bound {
         }
 
         // Only now, holding the lock, is a leftover socket certainly debris.
-        let socket = socket_path();
-        clear_stale_socket(&socket)?;
-        let listener = UnixListener::bind(&socket)?;
-        fs::set_permissions(&socket, fs::Permissions::from_mode(0o600))?;
+        // AND IT REMOVES ONLY A SOCKET — see `clear_stale_socket`.
+        //
+        // `fstatat` with `AT_SYMLINK_NOFOLLOW`, so a symlink is judged as a
+        // symlink.  `unlinkat` removes only what was checked.
+        let socket_name = "daemon.sock";
+        let c_socket = c_name(socket_name)?;
+        let mut stat: libc::stat = unsafe { std::mem::zeroed() };
+        // SAFETY: dir_fd valid, c_socket outlives the call, stat is live.
+        let rc = unsafe {
+            libc::fstatat(dir_fd, c_socket.as_ptr(), &mut stat, libc::AT_SYMLINK_NOFOLLOW)
+        };
+        if rc == 0 {
+            if (stat.st_mode & libc::S_IFMT) == libc::S_IFSOCK {
+                // SAFETY: dir_fd valid, c_socket outlives the call.
+                let _ = unsafe { libc::unlinkat(dir_fd, c_socket.as_ptr(), 0) };
+            } else {
+                return Err(std::io::Error::new(
+                    ErrorKind::AlreadyExists,
+                    format!("{} exists and is not a socket", run.join(socket_name).display()),
+                ));
+            }
+        } else {
+            let e = std::io::Error::last_os_error();
+            if e.kind() != ErrorKind::NotFound {
+                return Err(e);
+            }
+        }
+
+        // Bind through `/proc/self/fd/<N>/<name>` so the kernel resolves the
+        // directory through the descriptor, not the pathname.
+        let proc_socket = format!("/proc/self/fd/{dir_fd}/{socket_name}");
+        let listener = UnixListener::bind(&proc_socket)?;
+
+        // AFTER the bind, because `bind` applies the umask and there is no
+        // create-with-mode for a socket.
+        // SAFETY: dir_fd valid, c_socket outlives the call.
+        if unsafe { libc::fchmodat(dir_fd, c_socket.as_ptr(), 0o600, 0) } != 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+
+        let socket = run.join(socket_name);
         Ok(Bound { listener, _lock: lock, socket })
     }
 }
