@@ -113,6 +113,20 @@ is saving.
 | `background_colour` | `#rrggbb` | the colour when `background` is `colour` |
 | `background_feather` | 0–100 | how far to soften the mask's edge |
 
+The three menu rows on the Camera effects page — `privacy`, `background` and
+`background_colour` — draw each choice on two lines, the name over the word
+this table's middle column lists. That second line is the string `qs-video set`
+takes, so a menu entry reading "Neutral grey" over `#303034` is telling you
+what to type to set any other colour, which is the escape hatch the page's own
+note points at. It arrives via `EffectsPage.menu()`, which built its items from
+`{value, label}` pairs and dropped the value until the rows were stacked.
+
+A **camera control's** menu, on the same component, stays one line. Those come
+from the kernel through `qs-camera controls`, and `qs-hw/src/v4l2/query.rs`
+fills a `MenuItem`'s `name` or its `value` and never both — a `MENU` has a name
+per index, an `INTEGER_MENU` has a number and no name. So there is no second
+line to draw, and `choiceLines()` leaves it empty rather than inventing one.
+
 **Why it is `tint` and not `temperature`.** The camera's own
 `V4L2_CID_WHITE_BALANCE_TEMPERATURE` takes a real Kelvin value and the sensor
 applies it as a channel gain on raw Bayer data, before demosaicing and before
