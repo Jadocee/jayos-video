@@ -4,10 +4,10 @@
 //! feature flag for a reason worth stating in numbers. `tract-onnx` brings 119
 //! transitive crates into a workspace that has nine, adds about three minutes
 //! to a release build that currently takes thirty seconds, and produces a
-//! binary of around 17 MB against 778 MB for all forty existing helpers
-//! together. Somebody who wants a mirrored, zoomed, privacy-blurred webcam --
-//! which is everything `effect.rs` does -- should not compile an inference
-//! engine to get it.
+//! binary of around 17 MB, a third of all the other helpers together
+//! (docs/CAMERA.md, "Why it is opt-in", has the dated measurement). Somebody
+//! who wants a mirrored, zoomed, privacy-blurred webcam -- which is everything
+//! `effect.rs` does -- should not compile an inference engine to get it.
 //!
 //! So `--features segmentation` is opt-in, the daemon says plainly when it was
 //! built without it, and `mask.rs` -- which is everything about what a mask is
