@@ -94,8 +94,11 @@ choose it in an application rather than showing the wrong camera. Without
 `qt6-multimedia` there is no preview at all and the page says so: the preview is
 a file of its own, `CameraPreview.qml`, loaded by URL, so the module's absence
 takes the picture and not the controls or the effects. None of this has been
-run against a camera; `tools/test-camera-page.sh` holds the order of the
-hand-over, not its effect.
+run against a camera. `tools/test-camera-page.sh` runs the page itself under
+Qt's `qmltestrunner`, with Qt Multimedia faked so that no run can open a real
+webcam, and holds the order there: the camera stopped before `systemctl` runs,
+and reopened only after `systemctl stop` returns. Whether the real module lists
+the loopback, and how quickly a real camera lets go, stay read.
 
 It does not offer to *enable* the unit, only to start it. Enabling changes what
 happens at every login, and what it turns on holds the webcam for as long as it
