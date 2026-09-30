@@ -19,10 +19,10 @@ libc = { workspace = true }
 
 # Segmentation is OPT-IN, and the numbers are the argument. tract-onnx brings
 # 119 transitive crates into a workspace that has nine, adds about three
-# minutes to a thirty-second release build, and produces a 17 MB binary against
-# 778 MB for all forty existing helpers together. Somebody who wants a
-# mirrored, zoomed, privacy-blurred webcam should not compile an inference
-# engine to get it.
+# minutes to a thirty-second release build, and produces a 17 MB binary, a
+# third of all the other helpers together (docs/CAMERA.md, "Why it is opt-in",
+# has the dated measurement). Somebody who wants a mirrored, zoomed,
+# privacy-blurred webcam should not compile an inference engine to get it.
 #
 # Everything about what a mask is FOR -- upsampling, feathering, compositing,
 # what happens before the first one arrives -- is in `mask.rs`, compiled and
