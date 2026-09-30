@@ -69,11 +69,36 @@ start the daemon before joining the call, not after.
 
 ## Using it
 
-**The control room has a Camera effects page**, next to Camera in the Devices
-group. It shows what the daemon is doing — which camera, which virtual device,
-frames a second — starts and stops it, and draws every setting below as a row.
-When the daemon is not running it says what *would* happen instead: which camera
-it found, which loopback node, and what is missing.
+**The control room's Camera page carries both halves**, under Hardware: the
+camera's own controls first, then a *Camera effects* heading with the daemon
+under it. That part shows what the daemon is doing — which camera, which virtual
+device, frames a second — starts and stops it, and draws every setting below as
+a row. When the daemon is not running it says what *would* happen instead: which
+camera it found, which loopback node, and what is missing.
+
+They were two pages until the split proved to cost more than it explained. The
+camera chosen on the page is the `cameraDevice` key, which is also what the
+daemon reads as its input, so the daemon's camera was being chosen on the page
+that never mentioned it; and "prefer the camera's own control" is advice best
+taken with those controls on the same screen. The distinction above is kept as
+the page's two halves rather than as two sidebar entries.
+
+**The preview shows the effects while the daemon publishes.** A V4L2 camera
+streams to one consumer at a time, so while the daemon reads the camera the page
+is showing, the preview opens the virtual camera instead, with a line under it
+saying which picture it is. Start and Stop release the camera first, so the
+daemon can open it, and the preview takes up whichever node is live once the
+daemon has settled. Where Qt does not list the virtual camera — a loopback
+reports itself a capture device only while it has a producer — the page says to
+choose it in an application rather than showing the wrong camera. Without
+`qt6-multimedia` there is no preview at all and the page says so: the preview is
+a file of its own, `CameraPreview.qml`, loaded by URL, so the module's absence
+takes the picture and not the controls or the effects. None of this has been
+run against a camera. `tools/test-camera-page.sh` runs the page itself under
+Qt's `qmltestrunner`, with Qt Multimedia faked so that no run can open a real
+webcam, and holds the order there: the camera stopped before `systemctl` runs,
+and reopened only after `systemctl stop` returns. Whether the real module lists
+the loopback, and how quickly a real camera lets go, stay read.
 
 It does not offer to *enable* the unit, only to start it. Enabling changes what
 happens at every login, and what it turns on holds the webcam for as long as it
@@ -113,13 +138,14 @@ is saving.
 | `background_colour` | `#rrggbb` | the colour when `background` is `colour` |
 | `background_feather` | 0–100 | how far to soften the mask's edge |
 
-The three menu rows on the Camera effects page — `privacy`, `background` and
-`background_colour` — draw each choice on two lines, the name over the word
+The three menu rows in the Camera page's effects half — `privacy`, `background`
+and `background_colour` — draw each choice on two lines, the name over the word
 this table's middle column lists. That second line is the string `qs-video set`
 takes, so a menu entry reading "Neutral grey" over `#303034` is telling you
 what to type to set any other colour, which is the escape hatch the page's own
-note points at. It arrives via `EffectsPage.menu()`, which built its items from
-`{value, label}` pairs and dropped the value until the rows were stacked.
+note points at. It arrives via `menu()` in `CameraPage.qml` — written for the
+effects page before the merge — which built its items from `{value, label}`
+pairs and dropped the value until the rows were stacked.
 
 A **camera control's** menu, on the same component, stays one line. Those come
 from the kernel through `qs-camera controls`, and `qs-hw/src/v4l2/query.rs`
@@ -132,8 +158,8 @@ line to draw, and `choiceLines()` leaves it empty rather than inventing one.
 applies it as a channel gain on raw Bayer data, before demosaicing and before
 quantising to eight bits, where it is exact and free. This one is an offset on
 the chroma planes of an already-demosaiced, already-clipped, already-8-bit
-picture. They are not the same operation and the better one is on the Camera
-page — so they do not share a name.
+picture. They are not the same operation and the better one is the camera's
+own control, above the effects on the same page — so they do not share a name.
 
 **`gamma` is a look, not a colorimetric operation.** It applies a power curve to
 Y', which is already gamma-encoded; a correct gamma would linearise first, and
@@ -271,7 +297,7 @@ step you take deliberately.
 curl -Lo ~/.local/state/quickshell/video/selfie-segmentation.onnx   https://huggingface.co/onnx-community/mediapipe_selfie_segmentation_landscape/resolve/main/onnx/model.onnx
 ```
 
-The Camera effects page's Background section says which half is missing, in the
+The Camera page's Background section says which half is missing, in the
 section itself rather than as an error. `qs-video segment` answers the same
 question from a terminal:
 
