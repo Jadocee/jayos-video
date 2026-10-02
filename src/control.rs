@@ -14,8 +14,9 @@
 //! page learns the current values by asking, which it has to do anyway -- the
 //! daemon may have been started with different ones.
 //!
-//! THE LOCK IS NOT THE SOCKET, for the reason `qs_hw::sony::serve` sets out at
-//! length: a socket file left behind by a daemon that was killed is
+//! THE LOCK IS NOT THE SOCKET, for the reason the Sony daemon's server
+//! (jayos-sony-xm5: src/sony/serve.rs) sets out at length: a socket file left
+//! behind by a daemon that was killed is
 //! indistinguishable from one a live daemon is listening on, and "unlink it and
 //! bind again" is how two daemons come to be running. `daemon.lock`, held with
 //! `flock` for the life of the process, is the mutex; only its holder may
@@ -70,11 +71,13 @@ pub fn lock_path() -> PathBuf {
 /// treats EEXIST as success after a `stat` that resolves the link, and
 /// `fs::set_permissions` chmods what the link points at -- so the two lines
 /// this used to be would chmod an arbitrary directory to 0700 and then put the
-/// daemon's socket and lock inside it. `qs_hw::sony::ensure_private_dir` has
-/// the long version of this comment, the experiment that measured it, and the
-/// credit; this is the same function in a second crate and gets the same fix
-/// rather than a shared one, because the two daemons deliberately share no
-/// module and a helper crate for four lines is the worse trade.
+/// daemon's socket and lock inside it. The Sony daemon's copy
+/// (jayos-sony-xm5: src/sony/mod.rs, `ensure_private_dir`) has the long
+/// version of this comment, the experiment that measured it, and the credit;
+/// this is the same function in a second crate and gets the same fix rather
+/// than a shared one, because the two daemons deliberately share no module --
+/// they no longer share a repository -- and a helper crate for four lines is
+/// the worse trade.
 ///
 /// The descriptor is returned so callers can do every later create, replace
 /// and unlink relative to it — `openat`, `unlinkat`, `fstatat`, `fchmodat` —
@@ -100,7 +103,7 @@ pub fn ensure_private_dir(path: &std::path::Path) -> std::io::Result<fs::File> {
         // The `lstat` tells a symlink from anything else; in the ordinary run
         // only the symlink arm is reachable, since a regular file wearing this
         // name is refused above with EEXIST.
-        // `qs_hw::sony::ensure_private_dir` has the long version.
+        // jayos-sony-xm5: src/sony/mod.rs has the long version.
         Err(e) if matches!(e.raw_os_error(), Some(libc::ELOOP) | Some(libc::ENOTDIR)) => {
             let what = match fs::symlink_metadata(path) {
                 Ok(m) if m.file_type().is_symlink() => {
@@ -147,12 +150,14 @@ fn c_name(name: &str) -> std::io::Result<CString> {
 ///
 /// A FUNCTION RATHER THAN FOUR LINES INSIDE `Bound::take`, because `take`
 /// resolves its own path through `paths::run_dir` and so can only be tested by
-/// setting an environment variable -- which is the race `qs-sony.rs` grew
-/// `Env::hold` for. This takes the path, so `tests/control.rs` can hand it one.
+/// setting an environment variable -- which is the race `qs-sony` grew
+/// `Env::hold` for (jayos-sony-xm5: src/bin/qs-sony.rs). This takes the path,
+/// so `tests/control.rs` can hand it one.
 ///
 /// NOT OUR FINDING: `delarosa1312/omarchy-sony-xm5` (MIT, Copyright (c) 2026
 /// Delarosa1312), `docs/hardening.md`, "The runtime directory".
-/// `qs_hw::sony::serve::bind` has the same rule and the quotation.
+/// The Sony daemon's `bind` (jayos-sony-xm5: src/sony/serve.rs) has the same
+/// rule and the quotation.
 pub fn clear_stale_socket(path: &std::path::Path) -> std::io::Result<()> {
     match fs::symlink_metadata(path) {
         Ok(meta) if meta.file_type().is_socket() => {
@@ -178,7 +183,21 @@ pub struct Bound {
     /// it is kept in the struct rather than in a local that would be optimised
     /// into nothing.
     _lock: fs::File,
-    socket: PathBuf,
+    /// The socket's directory, as the descriptor `ensure_private_dir`
+    /// verified, the socket's name in it, and the inode the bind made.
+    ///
+    /// KEPT FOR THE DAEMON'S LIFE, which is plan 23's item 8 in the code that
+    /// stayed in this repository. `take` bound through this descriptor so a
+    /// directory swapped after the check could not redirect the bind -- and
+    /// then dropped it and kept the PATH, so the unlink in `Drop` went back to
+    /// whatever stood at that path by then. Anything running as this user
+    /// that renamed the runtime directory and put another in its place could
+    /// have the daemon's exit delete a socket it never made, and leave its own
+    /// behind. The Sony daemon had the same shape and the same fix
+    /// (jayos-sony-xm5: src/sony/serve.rs, `Here`).
+    dir: fs::File,
+    name: CString,
+    ino: libc::ino_t,
 }
 
 impl Bound {
@@ -191,8 +210,18 @@ impl Bound {
     /// `/proc/self/fd/<N>/<socket_name>`, which the kernel resolves through the
     /// descriptor, not the pathname.
     pub fn take() -> std::io::Result<Bound> {
-        let run = paths::run_dir(WIDGET);
-        let dir = ensure_private_dir(&run)?;
+        Bound::take_in(&paths::run_dir(WIDGET))
+    }
+
+    /// `take`, in a directory the caller names.
+    ///
+    /// Public for the reason `clear_stale_socket` is a function: `take`
+    /// resolves its directory through `paths::run_dir`, which reads the
+    /// environment, and a test that set `XDG_RUNTIME_DIR` would race every
+    /// other test in the binary that spawns a process. `tests/control.rs`
+    /// hands this a scratch directory instead.
+    pub fn take_in(run: &std::path::Path) -> std::io::Result<Bound> {
+        let dir = ensure_private_dir(run)?;
         let dir_fd = dir.as_raw_fd();
 
         let c_lock = c_name("daemon.lock")?;
@@ -262,14 +291,50 @@ impl Bound {
             return Err(std::io::Error::last_os_error());
         }
 
-        let socket = run.join(socket_name);
-        Ok(Bound { listener, _lock: lock, socket })
+        // The inode the bind made, so `Drop` can tell this socket from one
+        // somebody put at the same name since. Read through the descriptor
+        // for the same reason as everything above.
+        let mut made: libc::stat = unsafe { std::mem::zeroed() };
+        // SAFETY: dir_fd valid, c_socket outlives the call, made is live.
+        if unsafe {
+            libc::fstatat(dir_fd, c_socket.as_ptr(), &mut made, libc::AT_SYMLINK_NOFOLLOW)
+        } != 0
+        {
+            return Err(std::io::Error::last_os_error());
+        }
+
+        Ok(Bound { listener, _lock: lock, dir, name: c_socket, ino: made.st_ino })
+    }
+
+    /// Unlink the socket if, and only if, it is still the one the bind made: a
+    /// socket, at that name, in that directory, with that inode. Anything else
+    /// at the name is somebody else's and is left alone.
+    ///
+    /// The inode number should not have been handed to a newcomer while this
+    /// runs: a bound AF_UNIX socket keeps its path, and so the inode, referenced
+    /// until it is closed (net/unix/af_unix.c -- read, not measured), and
+    /// `Drop` runs before the listener field is dropped. The type check is for
+    /// a number reused anyway, by a file that is not a socket, and costs
+    /// nothing; no test here can provoke that reuse, so it is held by this
+    /// sentence rather than by a mutation.
+    fn remove_if_ours(&self) {
+        let dir_fd = self.dir.as_raw_fd();
+        let mut stat: libc::stat = unsafe { std::mem::zeroed() };
+        // SAFETY: dir_fd is a directory descriptor this struct owns; the name
+        // outlives the call; stat is a live, writable struct.
+        let rc = unsafe {
+            libc::fstatat(dir_fd, self.name.as_ptr(), &mut stat, libc::AT_SYMLINK_NOFOLLOW)
+        };
+        if rc == 0 && (stat.st_mode & libc::S_IFMT) == libc::S_IFSOCK && stat.st_ino == self.ino {
+            // SAFETY: as above.
+            let _ = unsafe { libc::unlinkat(dir_fd, self.name.as_ptr(), 0) };
+        }
     }
 }
 
 impl Drop for Bound {
     fn drop(&mut self) {
-        let _ = fs::remove_file(&self.socket);
+        self.remove_if_ours();
     }
 }
 

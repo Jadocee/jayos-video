@@ -10,13 +10,15 @@
 //!
 //! Reported by delarosa1312/omarchy-sony-xm5 (MIT), `docs/hardening.md`, "The
 //! runtime directory", against their own Python daemon; the identical hole was
-//! in both copies of this function here -- `qs_hw::sony::ensure_private_dir`
-//! has the long comment, and `sony_publish.rs` the same experiment.
+//! in both copies of this function this tree held -- the Sony daemon's, which
+//! has since moved (jayos-sony-xm5: src/sony/mod.rs has the long comment, and
+//! tests/sony_publish.rs the same experiment).
 //!
 //! The socket half of that section is here too. `Bound::take` resolves its own
 //! path through `paths::run_dir`, which reads the environment, so the rule it
-//! depends on was split out as `clear_stale_socket(path)` -- testable without
-//! the `set_var` race `qs-sony.rs` grew `Env::hold` for.
+//! depends on was split out as `clear_stale_socket(path)`, and the bind itself
+//! as `Bound::take_in(dir)` -- testable without the `set_var` race `qs-sony`
+//! grew `Env::hold` for (jayos-sony-xm5: src/bin/qs-sony.rs).
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -124,5 +126,74 @@ fn a_regular_file_wearing_the_directory_name_is_refused_and_left_alone() {
         fs::symlink_metadata(&path).expect("still there").file_type().is_file(),
         "the file in the way was replaced by a directory"
     );
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[test]
+fn a_directory_swapped_after_the_bind_is_not_where_the_socket_is_unlinked() {
+    // PLAN 23, ITEM 8, in the daemon that stayed. The bind already went
+    // through the directory descriptor, so a swap BEFORE it could not
+    // redirect it. Then the descriptor was dropped and `Drop` unlinked by
+    // PATH -- so a directory renamed away and replaced after the bind had the
+    // daemon's exit delete the socket in the replacement, which it never
+    // made, and leave its own behind in the directory that moved.
+    let base = work("swap");
+    let run = base.join("run");
+    let bound = qs_video::control::Bound::take_in(&run).expect("it binds");
+    assert!(run.join("daemon.sock").exists(), "the bind made no socket to test against");
+
+    let moved = base.join("moved");
+    fs::rename(&run, &moved).expect("the directory moves");
+    fs::create_dir(&run).expect("a decoy directory");
+    let decoy = std::os::unix::net::UnixListener::bind(run.join("daemon.sock")).expect("a decoy");
+
+    drop(bound);
+    assert!(
+        fs::symlink_metadata(run.join("daemon.sock")).is_ok(),
+        "the daemon's exit unlinked a socket in a directory it did not bind in"
+    );
+    assert!(
+        fs::symlink_metadata(moved.join("daemon.sock")).is_err(),
+        "and left its own socket behind in the directory that moved"
+    );
+    drop(decoy);
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[test]
+fn only_the_socket_the_bind_made_is_unlinked_at_exit() {
+    // The same directory this time, and the name reused: the daemon's socket
+    // unlinked by somebody, and another put in its place. The directory
+    // descriptor alone does not tell the two apart; the inode does. The
+    // newcomer gets a fresh inode number because the daemon's listener still
+    // holds its own -- which is also why this cannot be flaky.
+    let base = work("same-name");
+    let run = base.join("run");
+    let sock = run.join("daemon.sock");
+
+    let bound = qs_video::control::Bound::take_in(&run).expect("it binds");
+    fs::remove_file(&sock).expect("the daemon's socket goes");
+    let other = std::os::unix::net::UnixListener::bind(&sock).expect("another takes the name");
+    drop(bound);
+    assert!(fs::symlink_metadata(&sock).is_ok(), "the exit unlinked a socket it did not make");
+    drop(other);
+
+    // A regular file at the name after the daemon's socket went. The inode
+    // check alone already leaves it, so this half is not what holds the type
+    // check -- `remove_if_ours` says why nothing here can.
+    fs::remove_file(&sock).expect("the other socket goes");
+    let bound = qs_video::control::Bound::take_in(&run).expect("it binds again");
+    fs::remove_file(&sock).expect("the daemon's socket goes");
+    fs::write(&sock, "not ours\n").expect("planted");
+    drop(bound);
+    assert_eq!(fs::read_to_string(&sock).expect("still there"), "not ours\n");
+
+    // And the ordinary exit, without which both halves above are satisfied by
+    // a `Drop` that unlinks nothing at all.
+    fs::remove_file(&sock).expect("the planted file goes");
+    let bound = qs_video::control::Bound::take_in(&run).expect("it binds a third time");
+    assert!(sock.exists(), "the bind made no socket");
+    drop(bound);
+    assert!(fs::symlink_metadata(&sock).is_err(), "the daemon's own socket outlived it");
     let _ = fs::remove_dir_all(&base);
 }
