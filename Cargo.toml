@@ -18,7 +18,7 @@ serde_json = { workspace = true }
 libc = { workspace = true }
 
 # Segmentation is OPT-IN, and the numbers are the argument. tract-onnx brings
-# 119 transitive crates into a workspace that has nine, adds about three
+# 119 transitive crates into a workspace that has ten, adds about three
 # minutes to a thirty-second release build, and produces a 17 MB binary, a
 # third of all the other helpers together (docs/CAMERA.md, "Why it is opt-in",
 # has the dated measurement). Somebody who wants a mirrored, zoomed,
