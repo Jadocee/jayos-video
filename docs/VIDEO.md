@@ -276,7 +276,7 @@ one part of this you have to opt into.
 ### Why it is opt-in
 
 `tract`, the inference engine, brings **119 transitive crates** into a workspace
-that has nine, adds about **three minutes** to a thirty-second release build,
+that has ten, adds about **three minutes** to a thirty-second release build,
 and produces a **17 MB binary** — against **50 MB for all 42 helpers together**,
 measured 2026-09-13 by summing `rust/target/release/qs-*`. An earlier draft of
 this sentence said 778 MB for forty helpers; neither number was reproducible

@@ -2,7 +2,7 @@
 //!
 //! THE ONLY PART OF THIS CRATE THAT NEEDS A NEURAL NETWORK, and it is behind a
 //! feature flag for a reason worth stating in numbers. `tract-onnx` brings 119
-//! transitive crates into a workspace that has nine, adds about three minutes
+//! transitive crates into a workspace that has ten, adds about three minutes
 //! to a release build that currently takes thirty seconds, and produces a
 //! binary of around 17 MB, a third of all the other helpers together
 //! (docs/CAMERA.md, "Why it is opt-in", has the dated measurement). Somebody
