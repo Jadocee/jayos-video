@@ -92,15 +92,16 @@ fn the_background_blur_leaves_the_foreground_sharp() {
     let row = 32;
     let rough = |f: &Frame, from: usize, to: usize| {
         (from + 1..to - 1)
-            .map(|x| (f.y[row * 128 + x] as i32 * 2 - f.y[row * 128 + x - 1] as i32
-                      - f.y[row * 128 + x + 1] as i32).abs())
+            .map(|x| {
+                (f.y[row * 128 + x] as i32 * 2
+                    - f.y[row * 128 + x - 1] as i32
+                    - f.y[row * 128 + x + 1] as i32)
+                    .abs()
+            })
             .sum::<i32>()
     };
     assert_eq!(rough(&got, 0, 50), rough(&src, 0, 50), "the foreground was blurred");
-    assert!(
-        rough(&got, 80, 126) < rough(&src, 80, 126) / 2,
-        "the background was not blurred"
-    );
+    assert!(rough(&got, 80, 126) < rough(&src, 80, 126) / 2, "the background was not blurred");
 }
 
 #[test]
@@ -443,7 +444,11 @@ fn a_mask_that_stops_arriving_expires() {
         last = f;
     }
     let row = h / 2;
-    assert_ne!(last.y[row * w + w - 5], bg, "a mask from long ago was still cutting the picture up");
+    assert_ne!(
+        last.y[row * w + w - 5],
+        bg,
+        "a mask from long ago was still cutting the picture up"
+    );
     assert_eq!(last.y[row * w + 4], 235, "and the rest of the picture should be untouched");
 }
 
@@ -486,7 +491,8 @@ fn turning_the_background_off_forgets_the_outline() {
     let (mut back, _) = split_pair(w, h);
     p.apply_with_mask(&on, &mut back, None);
     assert_ne!(
-        back.y[(h / 2) * w + w - 5], bg,
+        back.y[(h / 2) * w + w - 5],
+        bg,
         "the first frame back was composited against the old outline"
     );
 }

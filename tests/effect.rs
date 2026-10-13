@@ -17,8 +17,9 @@
 //!     averages fewer samples there, and the result is a frame with a lighter
 //!     or darker band around it that nobody notices until they look for it.
 
-use qs_video::effect::{blur_radius, box_blur_plane, pixel_block, Background, Pipeline,
-                       Privacy, Settings};
+use qs_video::effect::{
+    blur_radius, box_blur_plane, pixel_block, Background, Pipeline, Privacy, Settings,
+};
 use qs_video::pixel::{Frame, NEUTRAL};
 
 fn picture(w: usize, h: usize) -> Frame {
@@ -101,11 +102,7 @@ fn a_blur_of_a_flat_frame_is_the_same_flat_frame() {
     for strength in [1, 25, 50, 100] {
         let mut f = flat(64, 48, 200);
         Pipeline::new().apply(&Settings { blur: strength, ..Default::default() }, &mut f);
-        assert!(
-            f.y.iter().all(|&v| v == 200),
-            "blur {strength} left a band: {:?}..",
-            &f.y[..8]
-        );
+        assert!(f.y.iter().all(|&v| v == 200), "blur {strength} left a band: {:?}..", &f.y[..8]);
         assert!(f.u.iter().all(|&v| v == NEUTRAL));
     }
 }
@@ -446,9 +443,19 @@ fn every_effect_leaves_the_frame_consistent() {
         }
         // And all of them at once.
         let mut all = Settings {
-            zoom: 180, pan_x: 20, pan_y: 20, mirror: true, flip: true,
-            brightness: 20, contrast: 20, gamma: 20, saturation: 20, tint: 20,
-            sharpen: 40, blur: 40, pixelate: 30,
+            zoom: 180,
+            pan_x: 20,
+            pan_y: 20,
+            mirror: true,
+            flip: true,
+            brightness: 20,
+            contrast: 20,
+            gamma: 20,
+            saturation: 20,
+            tint: 20,
+            sharpen: 40,
+            blur: 40,
+            pixelate: 30,
             background: Background::Off,
             background_blur: 60,
             background_colour: "#303034".into(),
@@ -465,7 +472,11 @@ fn every_effect_leaves_the_frame_consistent() {
 #[test]
 fn settings_survive_a_round_trip_through_json() {
     let mut want = Settings {
-        zoom: 175, pan_x: -20, mirror: true, blur: 45, privacy: Privacy::Freeze,
+        zoom: 175,
+        pan_x: -20,
+        mirror: true,
+        blur: 45,
+        privacy: Privacy::Freeze,
         ..Default::default()
     };
     want.clamp();
@@ -498,11 +509,7 @@ fn the_blur_reciprocal_is_exact() {
         // the small windows where a rounding error would hide.
         let edges = [0u64, 1, window - 1, window, window + 1, 255 * window - 1, 255 * window];
         for sum in edges {
-            assert_eq!(
-                (sum * recip) >> 32,
-                sum / window,
-                "window {window} sum {sum} is not exact"
-            );
+            assert_eq!((sum * recip) >> 32, sum / window, "window {window} sum {sum} is not exact");
         }
         if r <= 24 {
             for sum in 0..=(255 * window) {
@@ -582,8 +589,7 @@ fn sharpen_happens_before_the_zoom_not_after() {
     let mut plain = src.clone();
     Pipeline::new().apply(&Settings { zoom: 400, ..Default::default() }, &mut plain);
     let mut sharp = src.clone();
-    Pipeline::new()
-        .apply(&Settings { zoom: 400, sharpen: 100, ..Default::default() }, &mut sharp);
+    Pipeline::new().apply(&Settings { zoom: 400, sharpen: 100, ..Default::default() }, &mut sharp);
 
     let row = h / 2;
     let spread = (0..w).filter(|&x| plain.y[row * w + x] != sharp.y[row * w + x]).count();

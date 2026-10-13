@@ -151,8 +151,7 @@ fn inspect(node: &Path) -> NodeInfo {
 fn devices(dir: &Path) -> Devices {
     let nodes: Vec<NodeInfo> = video_nodes(dir).iter().map(|p| inspect(p)).collect();
     let module_loaded = nodes.iter().any(|n| n.loopback);
-    let publish_to =
-        nodes.iter().find(|n| n.loopback && n.output).map(|n| n.node.clone());
+    let publish_to = nodes.iter().find(|n| n.loopback && n.output).map(|n| n.node.clone());
     Devices { nodes, publish_to, module_loaded }
 }
 
@@ -233,12 +232,7 @@ fn probe(args: &Args) -> ExitCode {
         would_use: Option<String>,
     }
     let would_use = modes.iter().find(|m| m.usable).map(|m| m.format.clone());
-    emit::json(&Probe {
-        node,
-        card: dev.card().unwrap_or_default(),
-        modes,
-        would_use,
-    })
+    emit::json(&Probe { node, card: dev.card().unwrap_or_default(), modes, would_use })
 }
 
 // ── talking to the daemon ────────────────────────────────────────────────────
@@ -559,9 +553,7 @@ mod tests {
         // And the supported spelling leaves nothing stray.
         let args = Args::parse(
             "qs-video".into(),
-            ["pipe", "--in=/tmp/a.yuyv", "--size=320x240"]
-                .iter()
-                .map(std::ffi::OsString::from),
+            ["pipe", "--in=/tmp/a.yuyv", "--size=320x240"].iter().map(std::ffi::OsString::from),
         );
         assert_eq!(stray_positionals(&args), None);
         assert_eq!(args.value("in"), Some("/tmp/a.yuyv"));

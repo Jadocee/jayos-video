@@ -296,9 +296,8 @@ impl Bound {
         // for the same reason as everything above.
         let mut made: libc::stat = unsafe { std::mem::zeroed() };
         // SAFETY: dir_fd valid, c_socket outlives the call, made is live.
-        if unsafe {
-            libc::fstatat(dir_fd, c_socket.as_ptr(), &mut made, libc::AT_SYMLINK_NOFOLLOW)
-        } != 0
+        if unsafe { libc::fstatat(dir_fd, c_socket.as_ptr(), &mut made, libc::AT_SYMLINK_NOFOLLOW) }
+            != 0
         {
             return Err(std::io::Error::last_os_error());
         }

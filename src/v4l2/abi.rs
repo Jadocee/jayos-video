@@ -351,10 +351,7 @@ pub struct PixFormat {
     pub xfer_func: u32,
 }
 
-const _: () = assert!(
-    std::mem::size_of::<PixFormat>() == 48,
-    "struct v4l2_pix_format is 48 bytes"
-);
+const _: () = assert!(std::mem::size_of::<PixFormat>() == 48, "struct v4l2_pix_format is 48 bytes");
 
 /// `struct v4l2_format`, 208 bytes, with its union at offset EIGHT.
 ///

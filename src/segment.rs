@@ -102,11 +102,8 @@ pub fn downscale_rgb(frame: &Frame, out: &mut Vec<f32>) {
                 }
             }
             let n = n.max(1);
-            let (r, g, b) = crate::pixel::ycbcr_to_rgb(
-                (sy / n) as u8,
-                (su / n) as u8,
-                (sv / n) as u8,
-            );
+            let (r, g, b) =
+                crate::pixel::ycbcr_to_rgb((sy / n) as u8, (su / n) as u8, (sv / n) as u8);
             // NCHW: three planes, not interleaved triples.
             let i = my * mw + mx;
             out[i] = r as f32 / 255.0;
@@ -187,8 +184,7 @@ mod backend {
         /// stays byte for byte what was published. Its module header has the
         /// error message and the three things that do not work.
         pub fn load(path: &Path) -> Result<Segmenter, String> {
-            let raw = std::fs::read(path)
-                .map_err(|e| format!("{}: {e}", path.display()))?;
+            let raw = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
             let (fixed, counts) = crate::onnx::pin_batch(&raw, 1)
                 .map_err(|e| format!("{} is not a model this can read: {e}", path.display()))?;
             log_pinned(&counts);
@@ -196,10 +192,7 @@ mod backend {
             let model = tract_onnx::onnx()
                 .model_for_read(&mut std::io::Cursor::new(&fixed))
                 .map_err(|e| format!("{}: {e}", path.display()))?
-                .with_input_fact(
-                    0,
-                    f32::fact([1, 3, MODEL_HEIGHT, MODEL_WIDTH]).into(),
-                )
+                .with_input_fact(0, f32::fact([1, 3, MODEL_HEIGHT, MODEL_WIDTH]).into())
                 .map_err(|e| format!("{}: {e}", path.display()))?
                 .into_optimized()
                 .map_err(|e| format!("{}: {e}", path.display()))?
