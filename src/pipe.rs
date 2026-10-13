@@ -112,8 +112,8 @@ pub struct RawSource {
 
 impl RawSource {
     pub fn open(path: &Path, shape: Shape) -> io::Result<RawSource> {
-        let frame_bytes = pixel::frame_size(shape.fourcc, shape.width, shape.height)
-            .ok_or_else(|| {
+        let frame_bytes =
+            pixel::frame_size(shape.fourcc, shape.width, shape.height).ok_or_else(|| {
                 io::Error::new(
                     io::ErrorKind::InvalidInput,
                     format!("{} has no fixed frame size to read", fourcc_name(shape.fourcc)),

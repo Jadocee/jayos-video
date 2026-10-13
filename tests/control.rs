@@ -44,8 +44,8 @@ fn a_symlinked_directory_is_refused_rather_than_chmodded() {
     fs::set_permissions(&target, fs::Permissions::from_mode(0o755)).expect("wide open");
     std::os::unix::fs::symlink(&target, &link).expect("the link");
 
-    let err =
-        qs_video::control::ensure_private_dir(&link).expect_err("a symlinked directory was accepted");
+    let err = qs_video::control::ensure_private_dir(&link)
+        .expect_err("a symlinked directory was accepted");
     assert_eq!(err.kind(), std::io::ErrorKind::PermissionDenied, "{err}");
     assert!(err.to_string().contains("symbolic link"), "{err}");
     assert_eq!(mode_of(&target), 0o755, "the symlink's target was chmodded through the link");
@@ -88,7 +88,8 @@ fn only_a_socket_is_cleared_from_the_socket_path() {
     assert!(!live.exists(), "the stale socket was left in the way");
 
     // Nothing there at all is not an error -- the ordinary first start.
-    qs_video::control::clear_stale_socket(&base.join("absent.sock")).expect("an absent path is fine");
+    qs_video::control::clear_stale_socket(&base.join("absent.sock"))
+        .expect("an absent path is fine");
 
     // And the cases the lock says nothing about.
     let file = base.join("file.sock");
@@ -119,7 +120,8 @@ fn a_regular_file_wearing_the_directory_name_is_refused_and_left_alone() {
     let path = base.join("not-a-directory");
     fs::write(&path, "in the way\n").expect("the file");
 
-    let err = qs_video::control::ensure_private_dir(&path).expect_err("a regular file was accepted");
+    let err =
+        qs_video::control::ensure_private_dir(&path).expect_err("a regular file was accepted");
     assert_eq!(err.kind(), std::io::ErrorKind::AlreadyExists, "{err}");
     assert_eq!(fs::read_to_string(&path).expect("still there"), "in the way\n");
     assert!(

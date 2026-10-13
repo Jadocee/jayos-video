@@ -163,8 +163,7 @@ fn bgr_is_rgb_with_the_ends_swapped() {
         rgb[i * 3 + 1] = (i * 5) as u8;
         rgb[i * 3 + 2] = (i * 17) as u8;
     }
-    let bgr: Vec<u8> =
-        rgb.chunks(3).flat_map(|p| [p[2], p[1], p[0]]).collect();
+    let bgr: Vec<u8> = rgb.chunks(3).flat_map(|p| [p[2], p[1], p[0]]).collect();
 
     let mut a = Frame::blank(2, 2);
     let mut b = Frame::blank(2, 2);
@@ -201,10 +200,11 @@ fn the_colour_matrix_agrees_with_bt601() {
                 let want = reference(r, g, b);
                 // The reference is clamped the same way the implementation is:
                 // pure red's Cr is 255.5, and a byte cannot hold it.
-                let want = (want.0.clamp(0.0, 255.0), want.1.clamp(0.0, 255.0),
-                            want.2.clamp(0.0, 255.0));
-                for (a, b) in [(got.0 as f64, want.0), (got.1 as f64, want.1),
-                               (got.2 as f64, want.2)] {
+                let want =
+                    (want.0.clamp(0.0, 255.0), want.1.clamp(0.0, 255.0), want.2.clamp(0.0, 255.0));
+                for (a, b) in
+                    [(got.0 as f64, want.0), (got.1 as f64, want.1), (got.2 as f64, want.2)]
+                {
                     worst = worst.max((a - b).abs());
                 }
             }
@@ -278,15 +278,29 @@ fn frame_sizes_are_the_arithmetic_they_claim() {
 fn every_decodable_format_actually_decodes() {
     // A format that `can_decode` claims and `decode` refuses is a lie the rest
     // of the crate believes. Rather than list them twice, walk the same set.
-    let all = [pix::YUYV, pix::UYVY, pix::NV12, pix::NV21, pix::YU12, pix::YV12,
-               pix::GREY, pix::RGB24, pix::BGR24];
+    let all = [
+        pix::YUYV,
+        pix::UYVY,
+        pix::NV12,
+        pix::NV21,
+        pix::YU12,
+        pix::YV12,
+        pix::GREY,
+        pix::RGB24,
+        pix::BGR24,
+    ];
     let mut f = Frame::blank(2, 2);
     for fourcc in all {
-        assert!(pixel::can_decode(fourcc), "{} is in the list", qs_video::v4l2::abi::fourcc_name(fourcc));
+        assert!(
+            pixel::can_decode(fourcc),
+            "{} is in the list",
+            qs_video::v4l2::abi::fourcc_name(fourcc)
+        );
         let need = pixel::frame_size(fourcc, 8, 4).unwrap();
         let src = vec![64u8; need];
-        pixel::decode(fourcc, 8, 4, &src, &mut f)
-            .unwrap_or_else(|e| panic!("{} claimed decodable but: {e}", qs_video::v4l2::abi::fourcc_name(fourcc)));
+        pixel::decode(fourcc, 8, 4, &src, &mut f).unwrap_or_else(|e| {
+            panic!("{} claimed decodable but: {e}", qs_video::v4l2::abi::fourcc_name(fourcc))
+        });
         assert!(f.is_consistent());
     }
 }
@@ -298,8 +312,9 @@ fn every_encodable_format_actually_encodes() {
     let mut dst = Vec::new();
     for fourcc in all {
         assert!(pixel::can_encode(fourcc));
-        pixel::encode(fourcc, &f, &mut dst)
-            .unwrap_or_else(|e| panic!("{} claimed encodable but: {e}", qs_video::v4l2::abi::fourcc_name(fourcc)));
+        pixel::encode(fourcc, &f, &mut dst).unwrap_or_else(|e| {
+            panic!("{} claimed encodable but: {e}", qs_video::v4l2::abi::fourcc_name(fourcc))
+        });
         assert_eq!(dst.len(), pixel::frame_size(fourcc, 8, 4).unwrap());
     }
 }
@@ -410,8 +425,17 @@ fn every_format_survives_every_awkward_size() {
     // A sweep rather than a list, because the sizes that break things are the
     // ones nobody thinks to write down: one-pixel-tall, one-chroma-column-wide,
     // and every parity of height.
-    let all = [pix::YUYV, pix::UYVY, pix::NV12, pix::NV21, pix::YU12, pix::YV12,
-               pix::GREY, pix::RGB24, pix::BGR24];
+    let all = [
+        pix::YUYV,
+        pix::UYVY,
+        pix::NV12,
+        pix::NV21,
+        pix::YU12,
+        pix::YV12,
+        pix::GREY,
+        pix::RGB24,
+        pix::BGR24,
+    ];
     let mut f = Frame::blank(2, 2);
     for w in [2usize, 4, 6, 64] {
         for h in [1usize, 2, 3, 5, 16, 17] {

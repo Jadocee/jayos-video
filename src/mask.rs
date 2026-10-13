@@ -96,16 +96,9 @@ pub fn upscale(src: &Mask, width: usize, height: usize, dst: &mut Mask) {
     // the last input sample instead of half a step past it -- which is the
     // difference between an edge that reaches the border and one that stops a
     // pixel short of it.
-    let sx_step = if width > 1 {
-        (((src.width - 1) as i64) << 16) / (width as i64 - 1)
-    } else {
-        0
-    };
-    let sy_step = if height > 1 {
-        (((src.height - 1) as i64) << 16) / (height as i64 - 1)
-    } else {
-        0
-    };
+    let sx_step = if width > 1 { (((src.width - 1) as i64) << 16) / (width as i64 - 1) } else { 0 };
+    let sy_step =
+        if height > 1 { (((src.height - 1) as i64) << 16) / (height as i64 - 1) } else { 0 };
     for row in 0..height {
         let sy = sy_step * row as i64;
         let iy = ((sy >> 16) as usize).min(src.height - 1);
@@ -163,8 +156,8 @@ pub fn blend_in(held: &mut Mask, next: &Mask, alpha: u16) {
 /// is applied before upsampling -- where it costs a pass over 37,000 samples
 /// rather than 921,600. `Pipeline::background` has the measurement.
 pub fn feather(mask: &mut Mask, strength: i32, scratch: &mut Vec<u8>) {
-    let r = (strength.clamp(0, 100) as usize * mask.height / 500)
-        .max(if strength > 0 { 1 } else { 0 });
+    let r =
+        (strength.clamp(0, 100) as usize * mask.height / 500).max(if strength > 0 { 1 } else { 0 });
     if r == 0 {
         return;
     }
@@ -209,10 +202,10 @@ pub fn composite(frame: &mut Frame, background: &Frame, mask: &Mask) {
                 + mask.data[row * frame.width + x * 2 + 1] as u32)
                 .div_ceil(2);
             let i = row * cw + x;
-            frame.u[i] =
-                (((frame.u[i] as u32) * m + (background.u[i] as u32) * (255 - m) + 127) / 255) as u8;
-            frame.v[i] =
-                (((frame.v[i] as u32) * m + (background.v[i] as u32) * (255 - m) + 127) / 255) as u8;
+            frame.u[i] = (((frame.u[i] as u32) * m + (background.u[i] as u32) * (255 - m) + 127)
+                / 255) as u8;
+            frame.v[i] = (((frame.v[i] as u32) * m + (background.v[i] as u32) * (255 - m) + 127)
+                / 255) as u8;
         }
     }
 }

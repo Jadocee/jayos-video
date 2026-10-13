@@ -580,8 +580,7 @@ impl Pipeline {
             let (x0, y0, src_w, src_h) = crop_rect(s, w, h);
             self.plane.clear();
             self.plane.resize(w * h, 0);
-            sample_plane(&self.held_mask.data, w, h, &mut self.plane, w, h,
-                         x0, y0, src_w, src_h);
+            sample_plane(&self.held_mask.data, w, h, &mut self.plane, w, h, x0, y0, src_w, src_h);
             std::mem::swap(&mut self.held_mask.data, &mut self.plane);
         }
         if s.mirror {
@@ -602,8 +601,8 @@ impl Pipeline {
                 self.background = bg;
             }
             Background::Colour => {
-                let rgb = mask::parse_colour(&s.background_colour)
-                    .unwrap_or(mask::DEFAULT_BACKGROUND);
+                let rgb =
+                    mask::parse_colour(&s.background_colour).unwrap_or(mask::DEFAULT_BACKGROUND);
                 mask::fill(&mut self.background, rgb);
             }
             Background::Off => return,
@@ -680,10 +679,30 @@ impl Pipeline {
         // Chroma, at half width and the same height. The source rectangle is
         // halved horizontally to match, which is why it is computed in whole
         // pixels above and divided here rather than the other way round.
-        sample_plane(&frame.u, cw, h, &mut self.scratch.u, cw, h,
-                     x0 / 2, y0, (src_w / 2).max(1), src_h);
-        sample_plane(&frame.v, cw, h, &mut self.scratch.v, cw, h,
-                     x0 / 2, y0, (src_w / 2).max(1), src_h);
+        sample_plane(
+            &frame.u,
+            cw,
+            h,
+            &mut self.scratch.u,
+            cw,
+            h,
+            x0 / 2,
+            y0,
+            (src_w / 2).max(1),
+            src_h,
+        );
+        sample_plane(
+            &frame.v,
+            cw,
+            h,
+            &mut self.scratch.v,
+            cw,
+            h,
+            x0 / 2,
+            y0,
+            (src_w / 2).max(1),
+            src_h,
+        );
         std::mem::swap(frame, &mut self.scratch);
     }
 
@@ -939,9 +958,9 @@ fn block_average(plane: &mut [u8], w: usize, h: usize, block: usize) {
 /// brightness unless it is corrected for.
 fn chroma(saturation: i32, tint: i32, frame: &mut Frame) {
     let sat = 100 + saturation; // 0..200, as hundredths
-    // A third of the slider, in chroma steps. Full warm is +33 on Cr and -33 on
-    // Cb, which is a visible but not cartoonish shift -- roughly the difference
-    // between daylight and a warm bulb.
+                                // A third of the slider, in chroma steps. Full warm is +33 on Cr and -33 on
+                                // Cb, which is a visible but not cartoonish shift -- roughly the difference
+                                // between daylight and a warm bulb.
     let temp = tint / 3;
     for (u, v) in frame.u.iter_mut().zip(frame.v.iter_mut()) {
         // Temperature BEFORE saturation, so that turning the colour up also

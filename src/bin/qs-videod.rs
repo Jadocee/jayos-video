@@ -268,8 +268,8 @@ fn apply_set(current: &Settings, key: &str, value: &str) -> Result<Settings, Str
     // The value is whatever JSON it parses as, and a bare word otherwise --
     // so `set privacy black` works without quoting and `set blur 40` is a
     // number rather than the string "40".
-    let parsed: serde_json::Value = serde_json::from_str(value)
-        .unwrap_or_else(|_| serde_json::Value::String(value.to_owned()));
+    let parsed: serde_json::Value =
+        serde_json::from_str(value).unwrap_or_else(|_| serde_json::Value::String(value.to_owned()));
     let Some(map) = doc.as_object_mut() else {
         return Err("the settings are not an object".into());
     };
@@ -279,8 +279,7 @@ fn apply_set(current: &Settings, key: &str, value: &str) -> Result<Settings, Str
         return Err(format!("{key} is not a setting; try one of: {}", known.join(", ")));
     }
     map.insert(key.to_owned(), parsed);
-    let mut next: Settings =
-        serde_json::from_value(doc).map_err(|e| format!("{key}: {e}"))?;
+    let mut next: Settings = serde_json::from_value(doc).map_err(|e| format!("{key}: {e}"))?;
     next.clamp();
     Ok(next)
 }
@@ -528,9 +527,7 @@ impl Daemon {
                 serde_json::to_string(&self.settings).unwrap_or_else(err_json)
             }
             "" => err_json("no command"),
-            other => err_json(format!(
-                "{other} is not a command; try status, get, set or reset"
-            )),
+            other => err_json(format!("{other} is not a command; try status, get, set or reset")),
         }
     }
 

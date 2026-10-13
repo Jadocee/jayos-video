@@ -45,9 +45,8 @@ fn a_clip_goes_through_untouched_when_nothing_is_on() {
 
     let mut source = RawSource::open(&src, shape).unwrap();
     let mut sink = RawSink::create(&dst).unwrap();
-    let counts = Engine::new(pix::YUYV)
-        .run(&mut source, &mut sink, &Settings::default(), None)
-        .unwrap();
+    let counts =
+        Engine::new(pix::YUYV).run(&mut source, &mut sink, &Settings::default(), None).unwrap();
     drop(sink);
 
     assert_eq!(counts.published, 5);
@@ -119,9 +118,8 @@ fn a_truncated_clip_is_reported_rather_than_decoded() {
     let shape = Shape { fourcc: pix::YUYV, width: 16, height: 8 };
     let mut source = RawSource::open(&src, shape).unwrap();
     let mut sink = NullSink::default();
-    let err = Engine::new(pix::YUYV)
-        .run(&mut source, &mut sink, &Settings::default(), None)
-        .unwrap_err();
+    let err =
+        Engine::new(pix::YUYV).run(&mut source, &mut sink, &Settings::default(), None).unwrap_err();
     assert_eq!(err.kind(), std::io::ErrorKind::UnexpectedEof);
     assert_eq!(sink.frames, 1, "the whole frame before the truncation should still be published");
     let _ = std::fs::remove_file(&src);
@@ -187,9 +185,8 @@ fn a_sink_that_refuses_counts_a_drop_rather_than_failing() {
     write_clip(&src, 16, 8, 4);
     let shape = Shape { fourcc: pix::YUYV, width: 16, height: 8 };
     let mut source = RawSource::open(&src, shape).unwrap();
-    let counts = Engine::new(pix::YUYV)
-        .run(&mut source, &mut Full, &Settings::default(), None)
-        .unwrap();
+    let counts =
+        Engine::new(pix::YUYV).run(&mut source, &mut Full, &Settings::default(), None).unwrap();
     assert_eq!(counts.dropped, 4);
     assert_eq!(counts.published, 0);
     let _ = std::fs::remove_file(&src);

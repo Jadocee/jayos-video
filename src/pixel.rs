@@ -197,8 +197,15 @@ pub fn frame_size(fourcc: u32, width: usize, height: usize) -> Option<usize> {
 pub fn can_decode(fourcc: u32) -> bool {
     matches!(
         fourcc,
-        pix::YUYV | pix::UYVY | pix::NV12 | pix::NV21 | pix::YU12 | pix::YV12 | pix::GREY
-            | pix::RGB24 | pix::BGR24
+        pix::YUYV
+            | pix::UYVY
+            | pix::NV12
+            | pix::NV21
+            | pix::YU12
+            | pix::YV12
+            | pix::GREY
+            | pix::RGB24
+            | pix::BGR24
     )
 }
 
@@ -213,9 +220,13 @@ pub fn can_encode(fourcc: u32) -> bool {
 ///
 /// `out` is reshaped and overwritten, so one frame can be reused across a
 /// whole stream.
-pub fn decode(fourcc: u32, width: usize, height: usize, src: &[u8], out: &mut Frame)
-    -> Result<(), PixelError>
-{
+pub fn decode(
+    fourcc: u32,
+    width: usize,
+    height: usize,
+    src: &[u8],
+    out: &mut Frame,
+) -> Result<(), PixelError> {
     if width % 2 != 0 {
         return Err(PixelError::OddWidth(width));
     }
@@ -250,9 +261,13 @@ pub fn decode(fourcc: u32, width: usize, height: usize, src: &[u8], out: &mut Fr
 /// One function with three offsets rather than two nearly-identical loops,
 /// because the two nearly-identical loops is how UYVY comes to have the bug
 /// YUYV had fixed.
-fn unpack_422(src: &[u8], out: &mut Frame, y0: usize, u_at: usize, v_at: usize)
-    -> Result<(), PixelError>
-{
+fn unpack_422(
+    src: &[u8],
+    out: &mut Frame,
+    y0: usize,
+    u_at: usize,
+    v_at: usize,
+) -> Result<(), PixelError> {
     let cw = out.chroma_width();
     let y1 = y0 + 2;
     for row in 0..out.height {
@@ -326,9 +341,7 @@ fn unpack_planar_420(src: &[u8], out: &mut Frame, swapped: bool) -> Result<(), P
 /// pixels rather than taken from the first. Taking the first is a sample-drop
 /// that shows up as colour fringing on vertical edges; averaging is one add and
 /// a shift.
-fn unpack_rgb(src: &[u8], out: &mut Frame, r: usize, g: usize, b: usize)
-    -> Result<(), PixelError>
-{
+fn unpack_rgb(src: &[u8], out: &mut Frame, r: usize, g: usize, b: usize) -> Result<(), PixelError> {
     let cw = out.chroma_width();
     for row in 0..out.height {
         let s = row * out.width * 3;
@@ -373,9 +386,13 @@ pub fn encode(fourcc: u32, frame: &Frame, dst: &mut Vec<u8>) -> Result<(), Pixel
     }
 }
 
-fn pack_422(f: &Frame, dst: &mut [u8], y0: usize, u_at: usize, v_at: usize)
-    -> Result<(), PixelError>
-{
+fn pack_422(
+    f: &Frame,
+    dst: &mut [u8],
+    y0: usize,
+    u_at: usize,
+    v_at: usize,
+) -> Result<(), PixelError> {
     let cw = f.chroma_width();
     let y1 = y0 + 2;
     for row in 0..f.height {

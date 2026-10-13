@@ -19,8 +19,10 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::io::RawFd;
 use std::path::Path;
 
-use super::abi::{self, buf_type, c_name, fourcc_name, Capability, Fract, FrmIvalEnum,
-                 FrmSizeEnum, Format, FmtDesc, PixFormat, StreamParm};
+use super::abi::{
+    self, buf_type, c_name, fourcc_name, Capability, FmtDesc, Format, Fract, FrmIvalEnum,
+    FrmSizeEnum, PixFormat, StreamParm,
+};
 
 /// No device offers thousands of formats or sizes. A runaway guard against a
 /// driver whose enumeration never returns `EINVAL`, not a limit anything real
@@ -276,8 +278,10 @@ impl Device {
             return Ok(None);
         }
         let mut parm = StreamParm::new(type_);
-        let mut cp = abi::CaptureParm { timeperframe: Fract { numerator: 1, denominator: fps },
-                                        ..Default::default() };
+        let mut cp = abi::CaptureParm {
+            timeperframe: Fract { numerator: 1, denominator: fps },
+            ..Default::default()
+        };
         parm.set_parm(&cp);
         // SAFETY: `StreamParm` is the 204 bytes VIDIOC_S_PARM encodes.
         let _ = unsafe { ioctl(self.fd, abi::VIDIOC_S_PARM, &mut parm) };
