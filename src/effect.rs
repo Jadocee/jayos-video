@@ -101,7 +101,7 @@
 //! ON DUPLICATING THE CAMERA'S OWN CONTROLS
 //!
 //! Brightness, contrast, gamma and saturation are things a UVC webcam usually
-//! implements ITSELF, and `qs-camera set` already writes them -- the Camera
+//! implements ITSELF, and `jayos-camera set` already writes them -- the Camera
 //! page draws whatever the device reports. Doing in software what the sensor
 //! can do in hardware is worse: the camera applies its correction before
 //! quantising to eight bits, and this applies it after, so the software version

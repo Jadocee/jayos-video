@@ -1,7 +1,7 @@
 //! The kernel ABI for V4L2 STREAMING: ioctl numbers, structs, constants.
 //!
 //! EVERY NUMBER HERE WAS COMPUTED, NOT REMEMBERED, for the reason
-//! `qs-hw`'s sibling `v4l2::abi` gives at length: `_IOWR` encodes
+//! `jayos-hw`'s sibling `v4l2::abi` gives at length: `_IOWR` encodes
 //! `sizeof(struct)` into the ioctl number, so a struct laid out differently
 //! from the kernel's produces a number the kernel does not recognise. That is
 //! the good failure. The bad one is a struct that is the right SIZE and the
@@ -12,12 +12,12 @@
 //! `const _: () = assert!(...)` lines are that check made permanent: they fail
 //! the build rather than the run.
 //!
-//! WHY THIS IS NOT `qs_hw::v4l2::abi`
+//! WHY THIS IS NOT `jayos_hw::v4l2::abi`
 //!
 //! The two sets do not overlap. That module carries the CONTROL ioctls --
 //! `QUERY_EXT_CTRL`, `QUERYMENU`, `G/S_EXT_CTRLS` -- and this one carries the
 //! STREAMING ioctls, and no number appears in both. Sharing them would mean
-//! depending on `qs-hw`, which links a bundled SQLite for an unrelated
+//! depending on `jayos-hw`, which links a bundled SQLite for an unrelated
 //! binary's sake; the workspace's own header explains why that is the thing to
 //! avoid. What is genuinely duplicated is the twenty lines of `Fd` guard and
 //! `EINTR` retry in `query.rs`, and twenty lines is cheaper than the coupling.
@@ -695,7 +695,7 @@ impl FrmIvalEnum {
 
 /// A NUL-terminated fixed array as the kernel writes them.
 ///
-/// The same five lines as `qs_hw::v4l2::abi::c_name`, and duplicated rather
+/// The same five lines as `jayos_hw::v4l2::abi::c_name`, and duplicated rather
 /// than depended on for the reason in the module header.
 pub fn c_name(raw: &[u8]) -> String {
     let end = raw.iter().position(|&b| b == 0).unwrap_or(raw.len());

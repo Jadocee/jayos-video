@@ -6,9 +6,9 @@
 #
 # WHY THIS EXISTS, NEXT TO THE RUST TESTS
 #
-# `cargo test -p qs-video` covers the arithmetic: the format conversions, the
+# `cargo test -p jayos-video` covers the arithmetic: the format conversions, the
 # effects, the engine. It cannot cover the COMMAND LINE, and the command line is
-# where this went wrong once already -- `qs-video pipe --size 320x240` parsed as
+# where this went wrong once already -- `jayos-video pipe --size 320x240` parsed as
 # a valueless `--size` plus a stray positional, and the helper that papers over
 # that spelling hands the FIRST positional to every flag that asks. Four flags,
 # one value, and the failure was "/tmp/clip.yuyv is not a size". A unit test
@@ -25,11 +25,11 @@
 set -uo pipefail
 
 SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-BIN="$SRC/rust/target/release/qs-video"
-DAEMON="$SRC/rust/target/release/qs-videod"
+BIN="$SRC/rust/target/release/jayos-video"
+DAEMON="$SRC/rust/target/release/jayos-videod"
 
 if [[ ! -x "$BIN" ]]; then
-    echo "  qs-video is not built: run cargo build --release --manifest-path $SRC/rust/Cargo.toml" >&2
+    echo "  jayos-video is not built: run cargo build --release --manifest-path $SRC/rust/Cargo.toml" >&2
     exit 2
 fi
 
@@ -71,7 +71,7 @@ no() {
 }
 
 # A case that could not run, which is neither a pass nor a failure. Without jq
-# this suite dropped `qs-video devices` and `qs-video status` into the grey
+# this suite dropped `jayos-video devices` and `jayos-video status` into the grey
 # uncounted sentence at the else below, and ended green on a smaller run with a
 # smaller pass count and nothing saying why; install.sh's skips_within() has the
 # rest. No colour and a two-space gutter, so it lines up with fail above and
@@ -182,12 +182,12 @@ if command -v jq >/dev/null 2>&1; then
             PASS=$((PASS + 1))
         else
             FAIL=$((FAIL + 1))
-            printf '  \033[31mfail\033[0m qs-video %s should print JSON\n       got: %s\n' \
+            printf '  \033[31mfail\033[0m jayos-video %s should print JSON\n       got: %s\n' \
                 "$verb" "$out"
         fi
     done
 else
-    skip "the JSON verbs (qs-video devices, qs-video status) not exercised: jq is not installed"
+    skip "the JSON verbs (jayos-video devices, jayos-video status) not exercised: jq is not installed"
 fi
 
 if [[ -x "$DAEMON" ]]; then
@@ -197,17 +197,17 @@ if [[ -x "$DAEMON" ]]; then
             PASS=$((PASS + 1))
         else
             FAIL=$((FAIL + 1))
-            printf '  \033[31mfail\033[0m qs-videod check should print JSON with a ready key\n'
+            printf '  \033[31mfail\033[0m jayos-videod check should print JSON with a ready key\n'
         fi
     fi
-    no "qs-videod refuses an unknown verb" "$DAEMON" wobble
-    no "qs-videod refuses an unknown flag" "$DAEMON" check --wobble=1
+    no "jayos-videod refuses an unknown verb" "$DAEMON" wobble
+    no "jayos-videod refuses an unknown flag" "$DAEMON" check --wobble=1
 fi
 
 # ── the verbs that take arguments ────────────────────────────────────────────
 #
 # `set` and `probe` were BOTH off by one -- `positional(1)` and `(2)` where
-# `qs_core::cli` counts from 0 after the subcommand -- so each fell straight
+# `jayos_core::cli` counts from 0 after the subcommand -- so each fell straight
 # through to its own usage message and had never once worked. The whole
 # settings page's write path was dead, and nothing here noticed because the
 # suite only ever exercised the JSON verbs and `pipe`, none of which takes a
@@ -219,30 +219,30 @@ fi
 usage_of() { "$BIN" "$@" 2>&1 | head -1; }
 
 case "$(usage_of set blur 60)" in
-    *"usage: qs-video set"*)
+    *"usage: jayos-video set"*)
         FAIL=$((FAIL + 1))
-        printf '  \033[31mfail\033[0m qs-video set KEY VALUE does not see its two arguments\n' ;;
+        printf '  \033[31mfail\033[0m jayos-video set KEY VALUE does not see its two arguments\n' ;;
     *) PASS=$((PASS + 1)) ;;
 esac
 
 case "$(usage_of probe /dev/video0)" in
-    *"usage: qs-video probe"*)
+    *"usage: jayos-video probe"*)
         FAIL=$((FAIL + 1))
-        printf '  \033[31mfail\033[0m qs-video probe DEV does not see its argument\n' ;;
+        printf '  \033[31mfail\033[0m jayos-video probe DEV does not see its argument\n' ;;
     *) PASS=$((PASS + 1)) ;;
 esac
 
 # And with the arguments genuinely missing, the usage message IS the right
 # answer -- otherwise the check above would pass on a verb that ignores them.
 case "$(usage_of set)" in
-    *"usage: qs-video set"*) PASS=$((PASS + 1)) ;;
+    *"usage: jayos-video set"*) PASS=$((PASS + 1)) ;;
     *) FAIL=$((FAIL + 1))
-       printf '  \033[31mfail\033[0m qs-video set with no arguments should say how to use it\n' ;;
+       printf '  \033[31mfail\033[0m jayos-video set with no arguments should say how to use it\n' ;;
 esac
 case "$(usage_of probe)" in
-    *"usage: qs-video probe"*) PASS=$((PASS + 1)) ;;
+    *"usage: jayos-video probe"*) PASS=$((PASS + 1)) ;;
     *) FAIL=$((FAIL + 1))
-       printf '  \033[31mfail\033[0m qs-video probe with no argument should say how to use it\n' ;;
+       printf '  \033[31mfail\033[0m jayos-video probe with no argument should say how to use it\n' ;;
 esac
 
 # ── segmentation ─────────────────────────────────────────────────────────────
@@ -257,7 +257,7 @@ if command -v jq >/dev/null 2>&1; then
         PASS=$((PASS + 1))
     else
         FAIL=$((FAIL + 1))
-        printf '  \033[31mfail\033[0m qs-video segment should report built_in and model_present\n'
+        printf '  \033[31mfail\033[0m jayos-video segment should report built_in and model_present\n'
     fi
     BUILT=$(printf '%s' "$out" | jq -r '.built_in' 2>/dev/null)
 else

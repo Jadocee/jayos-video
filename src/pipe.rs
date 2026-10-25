@@ -11,7 +11,7 @@
 //! So the pipeline does not know what a camera is. It reads from a [`Source`]
 //! and writes to a [`Sink`], and there are two implementations of each: one
 //! pair that talks to V4L2, and one pair that reads and writes files. The file
-//! pair is not a mock -- it is a real feature, `qs-video pipe`, which is how
+//! pair is not a mock -- it is a real feature, `jayos-video pipe`, which is how
 //! someone reproduces a complaint about the picture without owning the camera
 //! that produced it. It is also what `tools/test-video.sh` drives.
 //!
@@ -59,7 +59,7 @@ pub trait Source {
 /// Something that can say where the person is.
 ///
 /// A TRAIT, so `pipe.rs` never learns what a neural network is. The daemon's
-/// implementation hands frames to a thread; `qs-video pipe --segment` runs the
+/// implementation hands frames to a thread; `jayos-video pipe --segment` runs the
 /// model inline; a test's returns a shape it made up. All three drive the same
 /// compositing code, which is the point.
 pub trait Masker {
@@ -101,7 +101,7 @@ impl Sink for Output {
 /// A format with no container is the right one here: the whole point is to
 /// exercise the pipeline, and a container would mean a parser between the test
 /// and the thing being tested. `ffmpeg -pix_fmt yuyv422 -f rawvideo` writes
-/// exactly this, and so does `qs-video pipe` at the other end, so a captured
+/// exactly this, and so does `jayos-video pipe` at the other end, so a captured
 /// frame can be replayed.
 pub struct RawSource {
     reader: Box<dyn Read>,

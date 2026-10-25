@@ -1,23 +1,23 @@
 //! The camera effects pipeline, from the command line.
 //!
-//!     qs-video devices            every video node, and what each one is for
-//!     qs-video probe DEV          the formats, sizes and rates DEV offers
-//!     qs-video status             what the daemon is doing
-//!     qs-video get                the effect settings in force
-//!     qs-video set KEY VALUE      change one of them
-//!     qs-video reset              turn every effect off
-//!     qs-video segment            whether the background effects can work
-//!     qs-video pipe               run the pipeline over files, with no daemon
+//!     jayos-video devices            every video node, and what each one is for
+//!     jayos-video probe DEV          the formats, sizes and rates DEV offers
+//!     jayos-video status             what the daemon is doing
+//!     jayos-video get                the effect settings in force
+//!     jayos-video set KEY VALUE      change one of them
+//!     jayos-video reset              turn every effect off
+//!     jayos-video segment            whether the background effects can work
+//!     jayos-video pipe               run the pipeline over files, with no daemon
 //!
 //! WHAT THIS IS
 //!
-//! `qs-videod` reads a webcam, applies effects and publishes the result on a
+//! `jayos-videod` reads a webcam, applies effects and publishes the result on a
 //! `v4l2loopback` device that other applications open as an ordinary camera.
 //! This is the client: it asks the daemon questions, tells it what to change,
 //! and -- with `pipe` -- runs the same pipeline over a file when there is no
 //! daemon and no camera at all.
 //!
-//! `devices` IS NOT `qs-camera list`, WHICH IS THE POINT
+//! `devices` IS NOT `jayos-camera list`, WHICH IS THE POINT
 //!
 //! That verb answers "which cameras could a person choose from", by reading the
 //! kernel's names out of sysfs. This one answers "which node can be captured
@@ -38,13 +38,13 @@
 //!     machine with no camera and no kernel module -- the same decode, the same
 //!     effects, the same encode, with files at the two ends.
 
-use qs_core::{cli::Args, emit, store};
-use qs_video::control;
-use qs_video::effect::Settings;
-use qs_video::pipe::{Engine, Masker, RawSink, RawSource, Shape};
-use qs_video::pixel;
-use qs_video::v4l2::abi::{self, fourcc_name};
-use qs_video::v4l2::dev::{Device, Direction};
+use jayos_core::{cli::Args, emit, store};
+use jayos_video::control;
+use jayos_video::effect::Settings;
+use jayos_video::pipe::{Engine, Masker, RawSink, RawSource, Shape};
+use jayos_video::pixel;
+use jayos_video::v4l2::abi::{self, fourcc_name};
+use jayos_video::v4l2::dev::{Device, Direction};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -181,13 +181,13 @@ struct SizeInfo {
 
 fn probe(args: &Args) -> ExitCode {
     // positional(0), not (1). `Args::positional` counts AFTER the subcommand,
-    // so for `qs-video probe /dev/video0` the node is index 0 -- which is what
-    // `qs-camera` does and what this got wrong. Both `probe` and `set` were off
+    // so for `jayos-video probe /dev/video0` the node is index 0 -- which is what
+    // `jayos-camera` does and what this got wrong. Both `probe` and `set` were off
     // by one and had therefore never worked at all: every invocation fell
     // through to its own usage message. Nothing caught it because the suite
     // exercises the JSON verbs and `pipe`, neither of which takes a positional.
     let Some(node) = args.positional(0) else {
-        return emit::failure("usage: qs-video probe /dev/videoN");
+        return emit::failure("usage: jayos-video probe /dev/videoN");
     };
     let dev = match Device::open(Path::new(node), false) {
         Ok(d) => d,
@@ -261,7 +261,7 @@ fn relay(line: &str) -> ExitCode {
             println!("{}", serde_json::json!({ "running": false }));
             ExitCode::FAILURE
         }
-        Err(e) => emit::failure(format!("qs-videod: {e}")),
+        Err(e) => emit::failure(format!("jayos-videod: {e}")),
     }
 }
 
@@ -317,7 +317,7 @@ fn parse_fourcc(text: &str) -> Option<u32> {
 /// THE FLAGS TAKE THEIR VALUES WITH AN `=`, and this is worth explaining
 /// because it is not a style preference.
 ///
-/// `qs_core::cli` does not pair `--name value`: its header says so, and gives
+/// `jayos_core::cli` does not pair `--name value`: its header says so, and gives
 /// the reason -- the scripts these replaced treated `--unread` as a flag and
 /// `--limit 3` as two separate arguments, so guessing differently would eat a
 /// positional. The `value_or_next` helper that papers over it returns the FIRST
@@ -335,7 +335,7 @@ fn stray_positionals(args: &Args) -> Option<String> {
         return None;
     }
     Some(format!(
-        "qs-video pipe takes no arguments of its own, and got: {}\n\
+        "jayos-video pipe takes no arguments of its own, and got: {}\n\
          write the values onto their flags -- --size=1280x720, not --size 1280x720",
         stray.join(" ")
     ))
@@ -390,7 +390,7 @@ fn pipe(args: &Args) -> ExitCode {
     // The model, when asked for and built in.
     #[cfg(feature = "segmentation")]
     let mut inline = if args.has("segment") {
-        match qs_video::segment::Segmenter::load(&qs_video::segment::model_path()) {
+        match jayos_video::segment::Segmenter::load(&jayos_video::segment::model_path()) {
             Ok(s) => Some(InlineMasker(s)),
             Err(e) => return emit::failure(e),
         }
@@ -400,7 +400,7 @@ fn pipe(args: &Args) -> ExitCode {
     #[cfg(not(feature = "segmentation"))]
     if args.has("segment") {
         return emit::failure(
-            "this qs-video was built without --features segmentation; \
+            "this jayos-video was built without --features segmentation; \
              see docs/CAMERA.md",
         );
     }
@@ -468,7 +468,7 @@ fn load_settings(args: &Args) -> Result<Settings, String> {
 /// whose background blur does nothing should be able to find out why without
 /// first getting the daemon to start.
 fn segment_report() -> ExitCode {
-    emit::json(&qs_video::segment::Report::absent())
+    emit::json(&jayos_video::segment::Report::absent())
 }
 
 /// Runs the model inline, one frame at a time, for `pipe --segment`.
@@ -478,15 +478,15 @@ fn segment_report() -> ExitCode {
 /// recording wants -- no reuse, no temporal blend from a previous run, the same
 /// answer every time it is run on the same file.
 #[cfg(feature = "segmentation")]
-struct InlineMasker(qs_video::segment::Segmenter);
+struct InlineMasker(jayos_video::segment::Segmenter);
 
 #[cfg(feature = "segmentation")]
 impl Masker for InlineMasker {
-    fn mask(&mut self, frame: &qs_video::pixel::Frame) -> Option<qs_video::mask::Mask> {
+    fn mask(&mut self, frame: &jayos_video::pixel::Frame) -> Option<jayos_video::mask::Mask> {
         match self.0.mask(frame) {
             Ok(m) => Some(m),
             Err(e) => {
-                eprintln!("qs-video: {e}");
+                eprintln!("jayos-video: {e}");
                 None
             }
         }
@@ -494,11 +494,11 @@ impl Masker for InlineMasker {
 }
 
 fn set(args: &Args) -> ExitCode {
-    // 0 and 1. See the note in `probe`: this was 1 and 2, so `qs-video set`
+    // 0 and 1. See the note in `probe`: this was 1 and 2, so `jayos-video set`
     // never reached the daemon and the whole settings page's write path was
     // dead.
     let (Some(key), Some(value)) = (args.positional(0), args.positional(1)) else {
-        return emit::failure("usage: qs-video set KEY VALUE");
+        return emit::failure("usage: jayos-video set KEY VALUE");
     };
     // Validated by the daemon, which owns the settings and knows the keys.
     // Checking here too would be a second list to keep in step with the first.
@@ -523,7 +523,7 @@ fn main() -> ExitCode {
         "segment" => segment_report(),
         "pipe" => pipe(&args),
         other => emit::unknown_command(
-            "qs-video",
+            "jayos-video",
             other,
             &["devices", "probe", "status", "get", "set", "reset", "segment", "pipe"],
         ),
@@ -541,7 +541,7 @@ mod tests {
         // every flag in the command, which is how this was found -- by running
         // it, not by reading it.
         let args = Args::parse(
-            "qs-video".into(),
+            "jayos-video".into(),
             ["pipe", "--in", "/tmp/a.yuyv", "--size", "320x240"]
                 .iter()
                 .map(std::ffi::OsString::from),
@@ -552,7 +552,7 @@ mod tests {
 
         // And the supported spelling leaves nothing stray.
         let args = Args::parse(
-            "qs-video".into(),
+            "jayos-video".into(),
             ["pipe", "--in=/tmp/a.yuyv", "--size=320x240"].iter().map(std::ffi::OsString::from),
         );
         assert_eq!(stray_positionals(&args), None);

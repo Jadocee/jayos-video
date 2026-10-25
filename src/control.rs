@@ -31,7 +31,7 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::time::Duration;
 
-use qs_core::paths;
+use jayos_core::paths;
 
 /// The widget name every path below is built from.
 const WIDGET: &str = "video";
@@ -87,7 +87,7 @@ pub fn lock_path() -> PathBuf {
 /// `paths::run_dir` falls back to `/tmp/quickshell/<widget>` when
 /// `XDG_RUNTIME_DIR` is unset, which -- unlike the Sony daemon's fallback --
 /// carries no uid, so on a shared machine the name is reachable by anyone.
-/// That is `qs-core`'s to fix and is not fixed here; what IS fixed is that
+/// That is `jayos-core`'s to fix and is not fixed here; what IS fixed is that
 /// this function now refuses such a directory instead of chmodding it.
 pub fn ensure_private_dir(path: &std::path::Path) -> std::io::Result<fs::File> {
     fs::DirBuilder::new().recursive(true).mode(0o700).create(path)?;
@@ -246,7 +246,7 @@ impl Bound {
         if rc != 0 {
             return Err(std::io::Error::new(
                 ErrorKind::AddrInUse,
-                "another qs-videod already holds the lock",
+                "another jayos-videod already holds the lock",
             ));
         }
 

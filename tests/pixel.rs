@@ -11,8 +11,8 @@
 //! turns every effect off should get their camera back untouched, and that is
 //! a thing to assert rather than to hope for.
 
-use qs_video::pixel::{self, Frame, PixelError, NEUTRAL};
-use qs_video::v4l2::abi::pix;
+use jayos_video::pixel::{self, Frame, PixelError, NEUTRAL};
+use jayos_video::v4l2::abi::pix;
 
 /// A deterministic picture with structure in it.
 ///
@@ -294,12 +294,12 @@ fn every_decodable_format_actually_decodes() {
         assert!(
             pixel::can_decode(fourcc),
             "{} is in the list",
-            qs_video::v4l2::abi::fourcc_name(fourcc)
+            jayos_video::v4l2::abi::fourcc_name(fourcc)
         );
         let need = pixel::frame_size(fourcc, 8, 4).unwrap();
         let src = vec![64u8; need];
         pixel::decode(fourcc, 8, 4, &src, &mut f).unwrap_or_else(|e| {
-            panic!("{} claimed decodable but: {e}", qs_video::v4l2::abi::fourcc_name(fourcc))
+            panic!("{} claimed decodable but: {e}", jayos_video::v4l2::abi::fourcc_name(fourcc))
         });
         assert!(f.is_consistent());
     }
@@ -313,7 +313,7 @@ fn every_encodable_format_actually_encodes() {
     for fourcc in all {
         assert!(pixel::can_encode(fourcc));
         pixel::encode(fourcc, &f, &mut dst).unwrap_or_else(|e| {
-            panic!("{} claimed encodable but: {e}", qs_video::v4l2::abi::fourcc_name(fourcc))
+            panic!("{} claimed encodable but: {e}", jayos_video::v4l2::abi::fourcc_name(fourcc))
         });
         assert_eq!(dst.len(), pixel::frame_size(fourcc, 8, 4).unwrap());
     }
@@ -390,7 +390,7 @@ fn odd_heights_do_not_run_off_the_end_of_a_four_two_zero_buffer() {
                 pixel::frame_size(fourcc, w, h),
                 Some(truth),
                 "{} at {w}x{h}",
-                qs_video::v4l2::abi::fourcc_name(fourcc)
+                jayos_video::v4l2::abi::fourcc_name(fourcc)
             );
             // And a buffer of exactly that size decodes without panicking.
             let src = vec![128u8; truth];
@@ -443,7 +443,7 @@ fn every_format_survives_every_awkward_size() {
                 let need = pixel::frame_size(fourcc, w, h).unwrap();
                 let src = vec![100u8; need];
                 pixel::decode(fourcc, w, h, &src, &mut f).unwrap_or_else(|e| {
-                    panic!("{} at {w}x{h}: {e}", qs_video::v4l2::abi::fourcc_name(fourcc))
+                    panic!("{} at {w}x{h}: {e}", jayos_video::v4l2::abi::fourcc_name(fourcc))
                 });
                 assert!(f.is_consistent(), "{w}x{h} left the planes inconsistent");
                 if pixel::can_encode(fourcc) {

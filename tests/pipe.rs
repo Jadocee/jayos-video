@@ -5,10 +5,10 @@
 //! runs against a real camera, because it IS the same code: the only thing
 //! swapped out is where the bytes come from.
 
-use qs_video::effect::{Privacy, Settings};
-use qs_video::pipe::{Engine, NullSink, RawSink, RawSource, Shape, Sink, Source, Turn};
-use qs_video::pixel;
-use qs_video::v4l2::abi::pix;
+use jayos_video::effect::{Privacy, Settings};
+use jayos_video::pipe::{Engine, NullSink, RawSink, RawSource, Shape, Sink, Source, Turn};
+use jayos_video::pixel;
+use jayos_video::v4l2::abi::pix;
 use std::io::Write;
 use std::path::PathBuf;
 
