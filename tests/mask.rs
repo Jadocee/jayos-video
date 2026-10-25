@@ -6,9 +6,9 @@
 //! mask arrived -- is arithmetic over a plane of confidences, and all of it is
 //! exercised here on a machine with no camera, no model and no `tract`.
 
-use qs_video::effect::{Background, Pipeline, Privacy, Settings};
-use qs_video::mask::{self, Mask};
-use qs_video::pixel::{Frame, NEUTRAL};
+use jayos_video::effect::{Background, Pipeline, Privacy, Settings};
+use jayos_video::mask::{self, Mask};
+use jayos_video::pixel::{Frame, NEUTRAL};
 
 /// A frame with structure, so a blur has something to destroy.
 fn picture(w: usize, h: usize) -> Frame {
@@ -70,7 +70,7 @@ fn a_mask_replaces_only_what_it_calls_background() {
     // The far left is untouched; the far right is the colour.
     let row = 16;
     assert_eq!(got.y[row * 64], src.y[row * 64], "the foreground was changed");
-    let (ry, _, _) = qs_video::pixel::rgb_to_ycbcr(255, 0, 0);
+    let (ry, _, _) = jayos_video::pixel::rgb_to_ycbcr(255, 0, 0);
     assert_eq!(got.y[row * 64 + 63], ry, "the background is not the colour asked for");
 }
 
@@ -332,7 +332,7 @@ fn split_pair(w: usize, h: usize) -> (Frame, Mask) {
 /// The luma the background fills with, for comparing against.
 fn background_luma() -> u8 {
     let rgb = mask::parse_colour("#ff0000").unwrap();
-    qs_video::pixel::rgb_to_ycbcr(rgb[0], rgb[1], rgb[2]).0
+    jayos_video::pixel::rgb_to_ycbcr(rgb[0], rgb[1], rgb[2]).0
 }
 
 fn with_background(s: Settings, f: &mut Frame, m: &Mask) {
@@ -438,7 +438,7 @@ fn a_mask_that_stops_arriving_expires() {
 
     // Then nothing, for longer than the mask may live.
     let mut last = Frame::blank(2, 2);
-    for _ in 0..(qs_video::effect::MASK_EXPIRES_AFTER + 5) {
+    for _ in 0..(jayos_video::effect::MASK_EXPIRES_AFTER + 5) {
         let (mut f, _) = split_pair(w, h);
         p.apply_with_mask(&s, &mut f, None);
         last = f;

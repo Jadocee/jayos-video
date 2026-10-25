@@ -17,10 +17,10 @@
 //!     averages fewer samples there, and the result is a frame with a lighter
 //!     or darker band around it that nobody notices until they look for it.
 
-use qs_video::effect::{
+use jayos_video::effect::{
     blur_radius, box_blur_plane, pixel_block, Background, Pipeline, Privacy, Settings,
 };
-use qs_video::pixel::{Frame, NEUTRAL};
+use jayos_video::pixel::{Frame, NEUTRAL};
 
 fn picture(w: usize, h: usize) -> Frame {
     let cw = w / 2;

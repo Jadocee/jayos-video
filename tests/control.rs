@@ -1,6 +1,6 @@
 //! `control::ensure_private_dir`, against a real filesystem.
 //!
-//! WHY THIS FILE EXISTS AT ALL. `qs-video` had no test for `control.rs`, and
+//! WHY THIS FILE EXISTS AT ALL. `jayos-video` had no test for `control.rs`, and
 //! the function under test here was two lines that followed a symlink: a
 //! `DirBuilder::recursive(true)` treats EEXIST as success after a `stat` that
 //! resolves the link, and `fs::set_permissions` then chmods what the link
@@ -44,7 +44,7 @@ fn a_symlinked_directory_is_refused_rather_than_chmodded() {
     fs::set_permissions(&target, fs::Permissions::from_mode(0o755)).expect("wide open");
     std::os::unix::fs::symlink(&target, &link).expect("the link");
 
-    let err = qs_video::control::ensure_private_dir(&link)
+    let err = jayos_video::control::ensure_private_dir(&link)
         .expect_err("a symlinked directory was accepted");
     assert_eq!(err.kind(), std::io::ErrorKind::PermissionDenied, "{err}");
     assert!(err.to_string().contains("symbolic link"), "{err}");
@@ -60,7 +60,7 @@ fn a_real_directory_is_created_private_and_an_open_one_is_tightened() {
     let base = work("ordinary");
 
     let fresh = base.join("a").join("b");
-    qs_video::control::ensure_private_dir(&fresh).expect("a fresh directory is created");
+    jayos_video::control::ensure_private_dir(&fresh).expect("a fresh directory is created");
     assert_eq!(mode_of(&fresh), 0o700);
     // The parent it had to create on the way is private too.
     assert_eq!(mode_of(&base.join("a")), 0o700);
@@ -68,7 +68,7 @@ fn a_real_directory_is_created_private_and_an_open_one_is_tightened() {
     let loose = base.join("loose");
     fs::create_dir(&loose).expect("the directory");
     fs::set_permissions(&loose, fs::Permissions::from_mode(0o755)).expect("wide open");
-    qs_video::control::ensure_private_dir(&loose).expect("an existing directory is accepted");
+    jayos_video::control::ensure_private_dir(&loose).expect("an existing directory is accepted");
     assert_eq!(mode_of(&loose), 0o700, "an existing directory was left readable");
     let _ = fs::remove_dir_all(&base);
 }
@@ -84,11 +84,11 @@ fn only_a_socket_is_cleared_from_the_socket_path() {
     let listener = std::os::unix::net::UnixListener::bind(&live).expect("a socket");
     drop(listener);
     assert!(live.exists(), "the test did not reproduce a stale socket");
-    qs_video::control::clear_stale_socket(&live).expect("a stale socket is cleared");
+    jayos_video::control::clear_stale_socket(&live).expect("a stale socket is cleared");
     assert!(!live.exists(), "the stale socket was left in the way");
 
     // Nothing there at all is not an error -- the ordinary first start.
-    qs_video::control::clear_stale_socket(&base.join("absent.sock"))
+    jayos_video::control::clear_stale_socket(&base.join("absent.sock"))
         .expect("an absent path is fine");
 
     // And the cases the lock says nothing about.
@@ -100,7 +100,7 @@ fn only_a_socket_is_cleared_from_the_socket_path() {
     fs::create_dir(&dir).expect("planted");
 
     for (what, path) in [("a regular file", &file), ("a symlink", &link), ("a directory", &dir)] {
-        let err = qs_video::control::clear_stale_socket(path)
+        let err = jayos_video::control::clear_stale_socket(path)
             .expect_err(&format!("{what} at the socket path was accepted"));
         assert_eq!(err.kind(), std::io::ErrorKind::AlreadyExists, "{what}: {err}");
         assert!(fs::symlink_metadata(path).is_ok(), "{what} at the socket path was deleted");
@@ -121,7 +121,7 @@ fn a_regular_file_wearing_the_directory_name_is_refused_and_left_alone() {
     fs::write(&path, "in the way\n").expect("the file");
 
     let err =
-        qs_video::control::ensure_private_dir(&path).expect_err("a regular file was accepted");
+        jayos_video::control::ensure_private_dir(&path).expect_err("a regular file was accepted");
     assert_eq!(err.kind(), std::io::ErrorKind::AlreadyExists, "{err}");
     assert_eq!(fs::read_to_string(&path).expect("still there"), "in the way\n");
     assert!(
@@ -141,7 +141,7 @@ fn a_directory_swapped_after_the_bind_is_not_where_the_socket_is_unlinked() {
     // made, and leave its own behind in the directory that moved.
     let base = work("swap");
     let run = base.join("run");
-    let bound = qs_video::control::Bound::take_in(&run).expect("it binds");
+    let bound = jayos_video::control::Bound::take_in(&run).expect("it binds");
     assert!(run.join("daemon.sock").exists(), "the bind made no socket to test against");
 
     let moved = base.join("moved");
@@ -173,7 +173,7 @@ fn only_the_socket_the_bind_made_is_unlinked_at_exit() {
     let run = base.join("run");
     let sock = run.join("daemon.sock");
 
-    let bound = qs_video::control::Bound::take_in(&run).expect("it binds");
+    let bound = jayos_video::control::Bound::take_in(&run).expect("it binds");
     fs::remove_file(&sock).expect("the daemon's socket goes");
     let other = std::os::unix::net::UnixListener::bind(&sock).expect("another takes the name");
     drop(bound);
@@ -184,7 +184,7 @@ fn only_the_socket_the_bind_made_is_unlinked_at_exit() {
     // check alone already leaves it, so this half is not what holds the type
     // check -- `remove_if_ours` says why nothing here can.
     fs::remove_file(&sock).expect("the other socket goes");
-    let bound = qs_video::control::Bound::take_in(&run).expect("it binds again");
+    let bound = jayos_video::control::Bound::take_in(&run).expect("it binds again");
     fs::remove_file(&sock).expect("the daemon's socket goes");
     fs::write(&sock, "not ours\n").expect("planted");
     drop(bound);
@@ -193,7 +193,7 @@ fn only_the_socket_the_bind_made_is_unlinked_at_exit() {
     // And the ordinary exit, without which both halves above are satisfied by
     // a `Drop` that unlinks nothing at all.
     fs::remove_file(&sock).expect("the planted file goes");
-    let bound = qs_video::control::Bound::take_in(&run).expect("it binds a third time");
+    let bound = jayos_video::control::Bound::take_in(&run).expect("it binds a third time");
     assert!(sock.exists(), "the bind made no socket");
     drop(bound);
     assert!(fs::symlink_metadata(&sock).is_err(), "the daemon's own socket outlived it");

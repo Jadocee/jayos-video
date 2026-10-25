@@ -4,12 +4,12 @@ Two separate things share the word, and keeping them apart is most of what
 there is to understand here.
 
 **The camera's own controls** are settings inside the webcam: brightness,
-exposure, focus, white balance, whatever its firmware publishes. `qs-camera`
+exposure, focus, white balance, whatever its firmware publishes. `jayos-camera`
 reads and writes them, and the Camera page in the control room draws whatever
 the device reports. Changing one changes the picture for *every* application,
 because it changes what the sensor produces.
 
-**The effects** are a second camera. `qs-videod` reads the real webcam, applies
+**The effects** are a second camera. `jayos-videod` reads the real webcam, applies
 mirror, zoom, colour, blur and the rest, and publishes the result on a
 `v4l2loopback` device that appears in every application's camera list as an
 ordinary camera. Applications that pick the real device see the real picture;
@@ -25,7 +25,7 @@ controls and some publish none.
 
 ## Turning the effects on
 
-Nothing is enabled by default, deliberately: `qs-videod` holds the webcam for as
+Nothing is enabled by default, deliberately: `jayos-videod` holds the webcam for as
 long as it runs — the light comes on and the real device becomes unavailable to
 anything wanting it exclusively — and that is not a thing to start at login
 because a package happened to ship it.
@@ -36,19 +36,25 @@ sudo pacman -S linux-headers v4l2loopback-dkms
 ```
 
 ```
-# /etc/modprobe.d/qs-video.conf
+# /etc/modprobe.d/jayos-video.conf
 options v4l2loopback video_nr=10 card_label="Arch Virtual Camera" exclusive_caps=1 max_buffers=4
 ```
 
 ```
-# /etc/modules-load.d/qs-video.conf
+# /etc/modules-load.d/jayos-video.conf
 v4l2loopback
 ```
 
 ```
 # then, as you
-systemctl --user enable --now qs-videod.service
+systemctl --user enable --now jayos-videod.service
 ```
+
+A machine set up before 2026-10-25 has the two files as `qs-video.conf`, which
+works the same: modprobe and systemd-modules-load read every `.conf` in those
+directories, whatever it is called. Its `qs-videod.service` is replaced at the next install, enabled and
+started where it was (`install.d/30-services.sh`, *Helpers under their old
+names*).
 
 ### `exclusive_caps=1` is not optional
 
@@ -60,7 +66,7 @@ while mpv, ffplay and OBS show it working perfectly. It is the single most
 common way this ends up half-working.
 
 With it, the device reports itself as an *output* while nothing is producing,
-and as a *capture* device once `qs-videod` is streaming. The consequence to know
+and as a *capture* device once `jayos-videod` is streaming. The consequence to know
 about: **the virtual camera is invisible to Chrome until the daemon is running**,
 and a page that already enumerated its cameras will not notice one appearing. So
 start the daemon before joining the call, not after.
@@ -108,16 +114,16 @@ command is shown instead.
 Everything is also reachable from the command line:
 
 ```
-qs-video devices          every video node, and what each one is for
-qs-video probe /dev/video0   the formats, sizes and rates that camera offers
-qs-video status           what the daemon is doing
-qs-video get              the effects in force
-qs-video set blur 60      change one
-qs-video reset            turn them all off
+jayos-video devices          every video node, and what each one is for
+jayos-video probe /dev/video0   the formats, sizes and rates that camera offers
+jayos-video status           what the daemon is doing
+jayos-video get              the effects in force
+jayos-video set blur 60      change one
+jayos-video reset            turn them all off
 ```
 
 The daemon owns the settings file (`~/.local/state/quickshell/video/effects.json`)
-and is the only writer. Change them through `qs-video set`, not by editing it —
+and is the only writer. Change them through `jayos-video set`, not by editing it —
 a second writer means a lost update every time a slider moves while the daemon
 is saving.
 
@@ -140,7 +146,7 @@ is saving.
 
 The three menu rows in the Camera page's effects half — `privacy`, `background`
 and `background_colour` — draw each choice on two lines, the name over the word
-this table's middle column lists. That second line is the string `qs-video set`
+this table's middle column lists. That second line is the string `jayos-video set`
 takes, so a menu entry reading "Neutral grey" over `#303034` is telling you
 what to type to set any other colour, which is the escape hatch the page's own
 note points at. It arrives via `menu()` in `CameraPage.qml` — written for the
@@ -148,7 +154,7 @@ effects page before the merge — which built its items from `{value, label}`
 pairs and dropped the value until the rows were stacked.
 
 A **camera control's** menu, on the same component, stays one line. Those come
-from the kernel through `qs-camera controls`, and `qs-hw/src/v4l2/query.rs`
+from the kernel through `jayos-camera controls`, and `jayos-hw/src/v4l2/query.rs`
 fills a `MenuItem`'s `name` or its `value` and never both — a `MENU` has a name
 per index, an `INTEGER_MENU` has a number and no name. So there is no second
 line to draw, and `choiceLines()` leaves it empty rather than inventing one.
@@ -254,7 +260,7 @@ The pipeline reads a file and writes a file, which is the same code path the
 daemon runs:
 
 ```
-qs-video pipe --in=clip.yuyv --out=out.yuyv --size=1280x720 --settings='{"blur":60}'
+jayos-video pipe --in=clip.yuyv --out=out.yuyv --size=1280x720 --settings='{"blur":60}'
 ```
 
 Record something to compare against with `ffmpeg -f v4l2 -i /dev/video0 -pix_fmt
@@ -298,7 +304,7 @@ curl -Lo ~/.local/state/quickshell/video/selfie-segmentation.onnx   https://hugg
 ```
 
 The Camera page's Background section says which half is missing, in the
-section itself rather than as an error. `qs-video segment` answers the same
+section itself rather than as an error. `jayos-video segment` answers the same
 question from a terminal:
 
 ```json
@@ -314,7 +320,7 @@ after the daemon starts.
 ### The model is the published file, unmodified
 
 It does not load as-is: it declares a symbolic `batch_size` and 145 stale
-`value_info` entries, and tract refuses to unify the symbol with 1. `qs-video`
+`value_info` entries, and tract refuses to unify the symbol with 1. `jayos-video`
 rewrites it in memory at load time rather than asking you to preprocess it, so
 what you download stays byte for byte what was published. You will see it say so
 once at startup.
@@ -355,7 +361,7 @@ image is chosen well. `colour` is here; a picture is not.
 
 **MJPEG cameras.** The pipeline reads uncompressed formats only. Every webcam
 offers YUYV at 720p; some offer *only* MJPEG at 1080p, and on those the daemon
-will negotiate 720p or refuse and say why. `qs-video probe` reports a `usable`
+will negotiate 720p or refuse and say why. `jayos-video probe` reports a `usable`
 flag per format so you can see this before starting anything.
 
 **Quarter-turn rotation.** It transposes the frame, and the virtual device's

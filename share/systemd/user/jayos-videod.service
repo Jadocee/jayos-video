@@ -9,7 +9,7 @@ PartOf=graphical-session.target
 
 [Service]
 Type=simple
-ExecStart=%h/.local/bin/qs-videod
+ExecStart=%h/.local/bin/jayos-videod
 # Restart, because the two things that stop it are transient: the loopback
 # module being reloaded, and a resume that reset the USB bus. A camera merely
 # unplugged does NOT stop it -- the daemon treats that as a state and keeps

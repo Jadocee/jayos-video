@@ -1,8 +1,8 @@
 //! The camera effects daemon.
 //!
-//!     qs-videod                   run in the foreground until stopped
-//!     qs-videod once              open everything, publish one frame, exit
-//!     qs-videod check             say what it would do, touch no device
+//!     jayos-videod                   run in the foreground until stopped
+//!     jayos-videod once              open everything, publish one frame, exit
+//!     jayos-videod check             say what it would do, touch no device
 //!
 //! Reads a webcam, applies the effects in force, and publishes the result on a
 //! `v4l2loopback` device that every other application opens as an ordinary
@@ -48,16 +48,16 @@
 //! forever, and retries the open every couple of seconds. Nothing else in the
 //! process notices.
 
-use qs_core::{cli::Args, emit, store};
-use qs_video::control::{self, Bound};
-use qs_video::effect::{Pipeline, Settings};
-use qs_video::mask::Mask;
-use qs_video::pixel::{self, Frame};
-use qs_video::segment::{self, Worker};
-use qs_video::v4l2::abi::{self, fourcc_name, PixFormat};
-use qs_video::v4l2::capture::{Capture, FRAME_TIMEOUT};
-use qs_video::v4l2::dev::{Device, Direction};
-use qs_video::v4l2::output::Output;
+use jayos_core::{cli::Args, emit, store};
+use jayos_video::control::{self, Bound};
+use jayos_video::effect::{Pipeline, Settings};
+use jayos_video::mask::Mask;
+use jayos_video::pixel::{self, Frame};
+use jayos_video::segment::{self, Worker};
+use jayos_video::v4l2::abi::{self, fourcc_name, PixFormat};
+use jayos_video::v4l2::capture::{Capture, FRAME_TIMEOUT};
+use jayos_video::v4l2::dev::{Device, Direction};
+use jayos_video::v4l2::output::Output;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -190,7 +190,7 @@ fn choose(dir: &Path, want_camera: Option<&str>, want_output: Option<&str>) -> C
 /// who chose their camera there has already answered this question, and asking
 /// it twice in two places is how the two come to disagree.
 fn remembered_camera() -> Option<String> {
-    let settings: serde_json::Value = store::read_json(qs_core::paths::settings_path())?;
+    let settings: serde_json::Value = store::read_json(jayos_core::paths::settings_path())?;
     let name = settings.get("cameraDevice")?.as_str()?.trim().to_owned();
     if name.is_empty() {
         return None;
@@ -468,7 +468,7 @@ impl Daemon {
     fn publish_black(&mut self) {
         self.frame.reshape(self.width as usize, self.height as usize);
         self.fx.apply(
-            &Settings { privacy: qs_video::effect::Privacy::Black, ..Default::default() },
+            &Settings { privacy: jayos_video::effect::Privacy::Black, ..Default::default() },
             &mut self.frame,
         );
         if pixel::encode(self.out_fourcc, &self.frame, &mut self.encoded).is_ok() {
@@ -800,7 +800,7 @@ fn main() -> ExitCode {
         "run" => run(&args, false),
         "once" => run(&args, true),
         "check" => check(&args),
-        other => emit::unknown_command("qs-videod", other, &["run", "once", "check"]),
+        other => emit::unknown_command("jayos-videod", other, &["run", "once", "check"]),
     }
 }
 
@@ -829,7 +829,7 @@ mod tests {
         // `set privacy black` must work without quoting, and `set blur 40` must
         // not become the string "40".
         let got = apply_set(&Settings::default(), "privacy", "black").unwrap();
-        assert_eq!(got.privacy, qs_video::effect::Privacy::Black);
+        assert_eq!(got.privacy, jayos_video::effect::Privacy::Black);
         let got = apply_set(&Settings::default(), "mirror", "true").unwrap();
         assert!(got.mirror);
         let got = apply_set(&Settings::default(), "blur", "40").unwrap();

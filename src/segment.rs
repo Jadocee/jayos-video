@@ -27,7 +27,7 @@
 //! have to be paid for out of that budget at all: it runs on its own thread and
 //! overlaps. Three of four cores are idle during inference either way.
 //!
-//! End to end at 720p on the same machine, measured through `qs-video pipe
+//! End to end at 720p on the same machine, measured through `jayos-video pipe
 //! --segment`, which runs the model INLINE and is therefore the serial total:
 //!
 //! * background colour: ~27 ms, of which ~20 is the model
@@ -58,7 +58,7 @@ use std::path::{Path, PathBuf};
 /// be licensed, attributed and kept in step; downloading it once is a step
 /// somebody takes deliberately, and `docs/CAMERA.md` gives the command.
 pub fn model_path() -> PathBuf {
-    qs_core::paths::state_dir("video").join("selfie-segmentation.onnx")
+    jayos_core::paths::state_dir("video").join("selfie-segmentation.onnx")
 }
 
 /// What the model expects. Both are properties of the published file rather
@@ -152,7 +152,7 @@ impl Report {
             error: if cfg!(feature = "segmentation") {
                 None
             } else {
-                Some("this qs-videod was built without --features segmentation".into())
+                Some("this jayos-videod was built without --features segmentation".into())
             },
         }
     }
@@ -220,7 +220,7 @@ mod backend {
     fn log_pinned(counts: &crate::onnx::Pinned) {
         if counts.dims > 0 || counts.value_info > 0 {
             eprintln!(
-                "qs-videod: pinned {} symbolic dimension(s) and dropped {} value_info \
+                "jayos-videod: pinned {} symbolic dimension(s) and dropped {} value_info \
                  entries to load the model",
                 counts.dims, counts.value_info
             );
@@ -331,7 +331,7 @@ pub struct Worker;
 #[cfg(not(feature = "segmentation"))]
 impl Worker {
     pub fn spawn(_path: &Path) -> Result<Worker, String> {
-        Err("this qs-videod was built without --features segmentation".into())
+        Err("this jayos-videod was built without --features segmentation".into())
     }
     pub fn offer(&mut self, _frame: &Frame) {}
     pub fn collect(&mut self) -> Option<Result<Mask, String>> {
