@@ -353,6 +353,129 @@ picture is not squashed on the way in, and it is half the pixels — 19 ms again
 
 ---
 
+## Keeping the screen awake
+
+*Control room → Shell services → Privacy and session → Look before dimming*,
+`attentionKeepAwake`, **off unless you turn it on.** With it on, the idle
+cycle asks the webcam, thirty seconds before the screen would dim, lock or
+blank, whether anybody is facing the screen — and holds off while somebody is.
+Reading a long page without touching the mouse is then not the same as having
+walked away. `docs/plans/25-webcam-attention-keep-awake.md` is the plan it was
+built from.
+
+**It needs two things the rest of the camera does not**: the camera build of
+the helpers, the same one the background effects need (*Why it is opt-in*,
+above), and a face model, fetched once. The model is not in the repository, for
+the reason the segmentation model is not: it is weights, to be licensed,
+attributed and kept in step, and fetching them is a step you take.
+
+```
+QS_VIDEO_SEGMENTATION=1 ./install.sh --apply
+```
+
+```
+curl -Lo ~/.local/state/quickshell/video/face-detection-yunet.onnx \
+  https://media.githubusercontent.com/media/opencv/opencv_zoo/48b10fa505aeb51fbd127fc60a5c660040e823b7/models/face_detection_yunet/face_detection_yunet_2023mar.onnx
+echo "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4  $HOME/.local/state/quickshell/video/face-detection-yunet.onnx" | sha256sum -c
+```
+
+That is YuNet, opencv_zoo's `face_detection_yunet_2023mar.onnx`: 232,589 bytes,
+MIT-licensed, the detector `howdy-next` uses to find a face before it matches
+one. `jayos-video face` says whether both halves are there, as `jayos-video
+segment` does for the background:
+
+```json
+{"built_in": true, "model_present": true, "model_path": "..."}
+```
+
+With either missing, or anything else in the way, **the switch holds nothing**
+and the screen dims as it always did.
+
+### The camera is a question, not a sensor
+
+Nothing holds the camera for the session — that would be `jayos-videod`'s
+objection, a light on all day that nobody asked for. `jayos-video look` opens
+it at 640×480, runs the model on frame after frame, and closes it at the first
+face turned towards it, or after eight seconds with none. On a ten-minute
+timeout the camera is shut for all but a few seconds of each idle period, and
+the light coming on means one thing: *the machine is about to dim, and is
+checking whether you are there.* The model is loaded before the camera is
+opened, so a look that cannot answer never turns the light on to find that
+out. No frame is written anywhere; the answer is a word and the boxes of the
+faces it saw.
+
+A yes holds the cycle off **once**. A first timeout later the camera is asked
+again, and the next answer decides the next time. Input ends all of it. A film
+holding an idle inhibitor never opens the camera at all: the look waits on the
+same kind of idle monitor the cycle does, one that respects inhibitors — read
+from how that monitor behaves for the cycle, not run against Hyprland.
+
+**Bounded at thirty minutes.** A look cannot tell you from a photograph of you,
+so attention delays the cycle — the lock with it — and cannot hold it off: past
+thirty minutes beyond where the cycle would have started, it runs whatever the
+camera sees. With the lock at ten minutes that is three holds, and the lock at
+forty minutes at the latest. A keep-awake a photograph defeats is a nuisance; a
+lock it defeats would be a way in, which is the line `docs/FACE-UNLOCK.md`
+draws for face unlock.
+
+**Standing down is the answer at every branch.** No model, no camera, the
+camera in use — by `jayos-videod`, a call, or howdy at the lock screen, since a
+V4L2 node streams to one reader at a time — a look that fails, is slow, or
+answered too long ago to speak for now: the cycle runs. The look never reads
+the effects daemon's virtual camera, whose privacy mode publishes a black or
+frozen frame and whose blur changes the picture before the model sees it.
+
+`quickshell -p "$SHELL_QML_PATH" ipc call idle status` says what attention is
+doing: `attentionHolds`, `attentionLooking` and `attentionLastLook`, which is
+`present`, `absent` or why the last look could not answer.
+
+### Facing, not merely present
+
+The segmentation model answers *these pixels are a person*, and would hold the
+screen on for somebody asleep in the chair or turned away with a book. YuNet
+places five points — the eyes, the nose tip, the corners of the mouth — and a
+face counts only while its nose sits in the middle two-fifths of the line
+between its eyes, which is a head turned less than about twenty degrees. It
+says nothing about where the eyes look: a face turned to the screen with its
+eyes on a book below it counts.
+
+That threshold was set on still photographs, not a camera: eleven of the
+photographs in dlib's `examples/faces`, replayed through `jayos-video look
+--in` on 2026-11-07 in the build container. The model found 66 faces in the ten
+with people in them, every one of them 0.90–0.94 against its 0.9 threshold, and
+none in the photograph of dogs. 56 counted as facing; looked at by eye, the ten
+that did not are each a head turned a quarter or more, eight of them with the
+eyes still on the camera. So a head turned that far towards a second screen
+reads as away, and the screen dims: that is the side this errs on.
+
+### What it costs
+
+Measured on 2026-11-07 on the build container — the 2.10 GHz Xeon of the table
+above — with no camera:
+
+| | |
+|---|---|
+| one inference, 640×640 | 124 ms |
+| one frame through a look | about 150 ms |
+| a look that answers on its first frame, start to exit | 0.17–0.25 s |
+| its peak memory | 33.5 MB |
+
+What the camera itself costs open — power, and the second or so a webcam takes
+to settle its exposure — has not been measured anywhere, and is the part the
+eight seconds are for.
+
+### Asking tract
+
+Whether the inference engine could run this model at all was the question the
+feature waited on, since the segmentation model did not load as published.
+`jayos-video probe-model FILE` answers it for any model: it reads, optimises and
+runs the file on zeros, as published, and names the stage it stops at. YuNet
+runs as published, with no rewrite; its dynamic sibling,
+`face_detection_yunet_2026may.onnx`, optimises with a symbolic height and width
+and is not what this reads.
+
+---
+
 ## What is not here
 
 **Background images.** A photograph behind you needs an image decoder — another

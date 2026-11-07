@@ -27,6 +27,12 @@ libc = { workspace = true }
 # Everything about what a mask is FOR -- upsampling, feathering, compositing,
 # what happens before the first one arrives -- is in `mask.rs`, compiled and
 # tested either way. This feature adds only the part that produces one.
+#
+# AND THE FACE DETECTOR RIDES IT, rather than a feature of its own: the same
+# engine, and a second flag would be a second three-minute build for whoever
+# wanted both (docs/plans/25-webcam-attention-keep-awake.md said as much).
+# `face.rs`'s decode and facing test are compiled and tested either way; the
+# feature adds only the part that runs YuNet.
 [features]
 default = []
 segmentation = ["dep:tract-onnx"]
