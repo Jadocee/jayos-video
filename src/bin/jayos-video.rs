@@ -8,6 +8,9 @@
 //!     jayos-video reset              turn every effect off
 //!     jayos-video segment            whether the background effects can work
 //!     jayos-video pipe               run the pipeline over files, with no daemon
+//!     jayos-video look               open the camera a moment: is anybody facing it
+//!     jayos-video face               whether `look` can work, without the camera
+//!     jayos-video probe-model FILE   whether tract loads, optimises and runs a model
 //!
 //! WHAT THIS IS
 //!
@@ -41,14 +44,15 @@
 use jayos_core::{cli::Args, emit, store};
 use jayos_video::control;
 use jayos_video::effect::Settings;
-use jayos_video::pipe::{Engine, Masker, RawSink, RawSource, Shape};
+use jayos_video::pipe::{Engine, Masker, RawSink, RawSource, Shape, Source};
 use jayos_video::pixel;
 use jayos_video::v4l2::abi::{self, fourcc_name};
+use jayos_video::v4l2::capture::Capture;
 use jayos_video::v4l2::dev::{Device, Direction};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// How long the daemon gets to answer.
 ///
@@ -493,6 +497,246 @@ impl Masker for InlineMasker {
     }
 }
 
+// ── looking for somebody ─────────────────────────────────────────────────────
+
+/// How long a look may keep the camera open when nothing says otherwise.
+///
+/// Long enough for a camera to open, settle its exposure and be read several
+/// times over on a slow machine -- one inference is about 124 ms on the build
+/// container -- and short enough that the light is on for a moment rather
+/// than a while. The shell asks thirty seconds before the dim, so an answer in
+/// eight is in hand with plenty to spare.
+const LOOK_SECONDS: u64 = 8;
+
+/// What the camera is asked for. Small, because the model reads 640 across
+/// whatever it is given: a 720p frame is three times the bytes over USB for a
+/// picture shrunk to the same 640 before anything looks at it.
+const LOOK_WIDTH: u32 = 640;
+const LOOK_HEIGHT: u32 = 480;
+
+/// One face, as the look saw it.
+#[derive(Debug, Serialize)]
+struct Seen {
+    score: f32,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    across: f32,
+    spread: f32,
+    facing: bool,
+}
+
+/// The answer to "is anybody facing the screen".
+#[derive(Debug, Serialize)]
+struct Look {
+    /// "present" once a frame held a face turned towards the camera, "absent"
+    /// when the look ran its course and none did. Anything that stopped it
+    /// answering is a failure envelope instead, so a caller that reads only
+    /// this field cannot take a broken look for somebody being there.
+    answer: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    camera: Option<String>,
+    /// Frames the model was run on.
+    frames: u64,
+    /// Faces seen across all of them, facing or not.
+    faces: u64,
+    /// The deciding frame's faces, or the last frame's that had any.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    seen: Vec<Seen>,
+    /// How long the camera, or the file, was open.
+    ms: u64,
+}
+
+fn seen(faces: &[jayos_video::face::Face]) -> Vec<Seen> {
+    faces
+        .iter()
+        .map(|f| {
+            let t = jayos_video::face::facing(f);
+            Seen {
+                score: f.score,
+                x: f.x,
+                y: f.y,
+                w: f.w,
+                h: f.h,
+                across: t.across,
+                spread: t.spread,
+                facing: t.facing,
+            }
+        })
+        .collect()
+}
+
+/// Read frames from `source` until one holds a face turned towards it, the
+/// deadline passes, or the source ends.
+///
+/// THE MODEL RUNS INLINE, one frame at a time, unlike the effects daemon's.
+/// Nothing here has a frame budget: a frame the model is not ready for is a
+/// frame nobody needed. So there is no thread and no queue, and the camera is
+/// open for exactly as long as this loop runs.
+fn look_through(
+    detector: &mut jayos_video::face::Detector,
+    source: &mut dyn Source,
+    deadline: Instant,
+    limit: Option<u64>,
+) -> Result<Look, String> {
+    let start = Instant::now();
+    let mut raw = Vec::new();
+    let mut frame = pixel::Frame::blank(0, 0);
+    let mut look =
+        Look { answer: "absent", camera: None, frames: 0, faces: 0, seen: Vec::new(), ms: 0 };
+    let shape = source.shape();
+    while Instant::now() < deadline {
+        if limit.is_some_and(|n| look.frames >= n) {
+            break;
+        }
+        match source.read(&mut raw) {
+            Ok(true) => {}
+            Ok(false) if source.ended() => break,
+            Ok(false) => continue,
+            Err(e) => return Err(e.to_string()),
+        }
+        pixel::decode(shape.fourcc, shape.width, shape.height, &raw, &mut frame)
+            .map_err(|e| e.to_string())?;
+        let faces = detector.detect(&frame)?;
+        look.frames += 1;
+        look.faces += faces.len() as u64;
+        if !faces.is_empty() {
+            look.seen = seen(&faces);
+        }
+        if faces.iter().any(|f| jayos_video::face::facing(f).facing) {
+            look.answer = "present";
+            break;
+        }
+    }
+    look.ms = start.elapsed().as_millis() as u64;
+    Ok(look)
+}
+
+/// `jayos-video look`: open the camera, look for a face turned towards it,
+/// close it.
+///
+/// THE MODEL IS LOADED BEFORE THE CAMERA IS OPENED. A look that cannot answer
+/// -- no model, a model of the wrong shape, a binary without the engine --
+/// must not turn the light on to find that out: the light coming on is meant
+/// to say *the machine is about to dim and is checking whether you are still
+/// there*, and only says it while every time it comes on means that.
+///
+/// A CAMERA IN USE IS A FAILURE, never a wait. Whoever holds it -- the effects
+/// daemon, a call in a browser, howdy at the lock screen -- holds it on
+/// purpose, and V4L2 gives a node to one streamer at a time. The shell reads
+/// the failure as "nobody seen" and lets the screen dim, which is the answer
+/// it had before this existed.
+fn look(args: &Args) -> ExitCode {
+    let seconds = args.number("seconds", LOOK_SECONDS as i64).clamp(1, 30) as u64;
+    let deadline = Instant::now() + Duration::from_secs(seconds);
+    let model =
+        args.value("model").map(PathBuf::from).unwrap_or_else(jayos_video::face::model_path);
+    if !model.exists() {
+        return emit::failure(format!(
+            "no face model at {}; docs/CAMERA.md, \"Keeping the screen awake\", has the command",
+            model.display()
+        ));
+    }
+    let mut detector = match jayos_video::face::Detector::load(&model) {
+        Ok(d) => d,
+        Err(e) => return emit::failure(e),
+    };
+
+    // A file, for replaying a complaint and for the suite: the same decode and
+    // the same model, with no camera involved.
+    if let Some(input) = args.value("in") {
+        let size = args.value("size").unwrap_or("640x480");
+        let format = args.value("format").unwrap_or("YUYV");
+        let Some((width, height)) = parse_size(size) else {
+            return emit::failure(format!("{size} is not a size; write it as 640x480"));
+        };
+        let Some(fourcc) = parse_fourcc(format) else {
+            return emit::failure(format!("{format} is not a format this reads"));
+        };
+        let mut source = match RawSource::open(Path::new(input), Shape { fourcc, width, height }) {
+            Ok(s) => s,
+            Err(e) => return emit::failure(format!("{input}: {e}")),
+        };
+        let limit = args.value("frames").and_then(|v| v.trim().parse::<u64>().ok());
+        return match look_through(&mut detector, &mut source, deadline, limit) {
+            Ok(l) => emit::json(&l),
+            Err(e) => emit::failure(e),
+        };
+    }
+
+    let want =
+        args.value("device").map(str::to_owned).or_else(jayos_video::choose::remembered_camera);
+    let choice = jayos_video::choose::choose(Path::new(DEV_DIR), want.as_deref(), None);
+    let Some(node) = choice.camera else {
+        return emit::failure(choice.why);
+    };
+    let fmt = abi::PixFormat {
+        width: LOOK_WIDTH,
+        height: LOOK_HEIGHT,
+        pixelformat: abi::pix::YUYV,
+        field: abi::field::NONE,
+        ..Default::default()
+    };
+    let mut capture = match Capture::open(&node, &fmt, 30) {
+        Ok(c) => c,
+        Err(e) if e.raw_os_error() == Some(libc::EBUSY) => {
+            return emit::failure(format!(
+                "{} is in use -- the effects daemon, a call or the lock screen has it",
+                node.display()
+            ));
+        }
+        Err(e) => return emit::failure(format!("{}: {e}", node.display())),
+    };
+    if !pixel::can_decode(capture.format().pixelformat) {
+        return emit::failure(format!(
+            "{} gave {} and this can only read uncompressed formats",
+            node.display(),
+            fourcc_name(capture.format().pixelformat)
+        ));
+    }
+    let result = look_through(&mut detector, &mut capture, deadline, None);
+    // Closed before the answer is printed, so the light is off by the time
+    // anybody reads what it saw.
+    drop(capture);
+    match result {
+        Ok(mut l) => {
+            l.camera = Some(node.display().to_string());
+            emit::json(&l)
+        }
+        Err(e) => emit::failure(format!("{}: {e}", node.display())),
+    }
+}
+
+/// `jayos-video face`: whether a look can work, without the camera.
+fn face_report() -> ExitCode {
+    emit::json(&jayos_video::face::Report::now())
+}
+
+/// `jayos-video probe-model FILE`: whether tract loads, optimises and runs a
+/// model as published -- the question docs/plans/25 waited on, as a command.
+fn probe_model(args: &Args) -> ExitCode {
+    let Some(path) = args.positional(0) else {
+        return emit::failure("usage: jayos-video probe-model FILE.onnx");
+    };
+    #[cfg(feature = "segmentation")]
+    {
+        let p = jayos_video::face::probe(Path::new(path));
+        if p.reached != "ran" {
+            let _ = emit::json(&p);
+            return ExitCode::FAILURE;
+        }
+        emit::json(&p)
+    }
+    #[cfg(not(feature = "segmentation"))]
+    {
+        let _ = path;
+        emit::failure(
+            "this jayos-video was built without --features segmentation; see docs/CAMERA.md",
+        )
+    }
+}
+
 fn set(args: &Args) -> ExitCode {
     // 0 and 1. See the note in `probe`: this was 1 and 2, so `jayos-video set`
     // never reached the daemon and the whole settings page's write path was
@@ -507,8 +751,20 @@ fn set(args: &Args) -> ExitCode {
 
 fn main() -> ExitCode {
     let args = Args::from_env();
-    let known =
-        ["in", "out", "size", "format", "out-format", "frames", "settings", "live", "segment"];
+    let known = [
+        "in",
+        "out",
+        "size",
+        "format",
+        "out-format",
+        "frames",
+        "settings",
+        "live",
+        "segment",
+        "seconds",
+        "model",
+        "device",
+    ];
     if let Some(code) = args.reject_unknown(&known) {
         return code;
     }
@@ -522,10 +778,25 @@ fn main() -> ExitCode {
         "reset" => relay("reset"),
         "segment" => segment_report(),
         "pipe" => pipe(&args),
+        "look" => look(&args),
+        "face" => face_report(),
+        "probe-model" => probe_model(&args),
         other => emit::unknown_command(
             "jayos-video",
             other,
-            &["devices", "probe", "status", "get", "set", "reset", "segment", "pipe"],
+            &[
+                "devices",
+                "probe",
+                "status",
+                "get",
+                "set",
+                "reset",
+                "segment",
+                "pipe",
+                "look",
+                "face",
+                "probe-model",
+            ],
         ),
     }
 }
