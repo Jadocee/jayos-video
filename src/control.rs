@@ -150,8 +150,8 @@ fn c_name(name: &str) -> std::io::Result<CString> {
 ///
 /// A FUNCTION RATHER THAN FOUR LINES INSIDE `Bound::take`, because `take`
 /// resolves its own path through `paths::run_dir` and so can only be tested by
-/// setting an environment variable -- which is the race `qs-sony` grew
-/// `Env::hold` for (jayos-sony-xm5: src/bin/qs-sony.rs). This takes the path,
+/// setting an environment variable -- which is the race `jayos-sony` grew
+/// `Env::hold` for (jayos-sony-xm5: src/bin/jayos-sony.rs). This takes the path,
 /// so `tests/control.rs` can hand it one.
 ///
 /// NOT OUR FINDING: `delarosa1312/omarchy-sony-xm5` (MIT, Copyright (c) 2026
