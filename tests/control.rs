@@ -17,8 +17,8 @@
 //! The socket half of that section is here too. `Bound::take` resolves its own
 //! path through `paths::run_dir`, which reads the environment, so the rule it
 //! depends on was split out as `clear_stale_socket(path)`, and the bind itself
-//! as `Bound::take_in(dir)` -- testable without the `set_var` race `qs-sony`
-//! grew `Env::hold` for (jayos-sony-xm5: src/bin/qs-sony.rs).
+//! as `Bound::take_in(dir)` -- testable without the `set_var` race `jayos-sony`
+//! grew `Env::hold` for (jayos-sony-xm5: src/bin/jayos-sony.rs).
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
