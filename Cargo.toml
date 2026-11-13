@@ -20,7 +20,7 @@ libc = { workspace = true }
 # Segmentation is OPT-IN, and the numbers are the argument. tract-onnx brings
 # 119 transitive crates into a workspace that has ten, adds about three
 # minutes to a thirty-second release build, and produces a 17 MB binary, a
-# third of all the other helpers together (docs/CAMERA.md, "Why it is opt-in",
+# third of all the other helpers together (docs/features/CAMERA.md, "Why it is opt-in",
 # has the dated measurement). Somebody who wants a mirrored, zoomed,
 # privacy-blurred webcam should not compile an inference engine to get it.
 #
@@ -30,7 +30,7 @@ libc = { workspace = true }
 #
 # AND THE FACE DETECTOR RIDES IT, rather than a feature of its own: the same
 # engine, and a second flag would be a second three-minute build for whoever
-# wanted both (docs/plans/25-webcam-attention-keep-awake.md said as much).
+# wanted both (docs/development/plans/25-webcam-attention-keep-awake.md said as much).
 # `face.rs`'s decode and facing test are compiled and tested either way; the
 # feature adds only the part that runs YuNet.
 [features]

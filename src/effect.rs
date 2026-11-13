@@ -111,7 +111,7 @@
 //! of cheap sensors declare no gamma control and some declare nothing at all,
 //! and a control that exists only on some machines is not something a settings
 //! page can rely on. The rule the interface should state, and which
-//! `docs/CAMERA.md` does, is: use the camera's own control when it has one, and
+//! `docs/features/CAMERA.md` does, is: use the camera's own control when it has one, and
 //! these when it does not.
 
 use crate::mask::{self, Mask};
