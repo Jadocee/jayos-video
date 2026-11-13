@@ -405,7 +405,7 @@ fn pipe(args: &Args) -> ExitCode {
     if args.has("segment") {
         return emit::failure(
             "this jayos-video was built without --features segmentation; \
-             see docs/CAMERA.md",
+             see docs/features/CAMERA.md",
         );
     }
 
@@ -634,7 +634,7 @@ fn look(args: &Args) -> ExitCode {
         args.value("model").map(PathBuf::from).unwrap_or_else(jayos_video::face::model_path);
     if !model.exists() {
         return emit::failure(format!(
-            "no face model at {}; docs/CAMERA.md, \"Keeping the screen awake\", has the command",
+            "no face model at {}; docs/features/CAMERA.md, \"Keeping the screen awake\", has the command",
             model.display()
         ));
     }
@@ -714,7 +714,7 @@ fn face_report() -> ExitCode {
 }
 
 /// `jayos-video probe-model FILE`: whether tract loads, optimises and runs a
-/// model as published -- the question docs/plans/25 waited on, as a command.
+/// model as published -- the question docs/development/plans/25 waited on, as a command.
 fn probe_model(args: &Args) -> ExitCode {
     let Some(path) = args.positional(0) else {
         return emit::failure("usage: jayos-video probe-model FILE.onnx");
@@ -732,7 +732,7 @@ fn probe_model(args: &Args) -> ExitCode {
     {
         let _ = path;
         emit::failure(
-            "this jayos-video was built without --features segmentation; see docs/CAMERA.md",
+            "this jayos-video was built without --features segmentation; see docs/features/CAMERA.md",
         )
     }
 }

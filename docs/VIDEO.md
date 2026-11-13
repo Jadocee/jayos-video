@@ -360,7 +360,7 @@ picture is not squashed on the way in, and it is half the pixels — 19 ms again
 cycle asks the webcam, thirty seconds before the screen would dim, lock or
 blank, whether anybody is facing the screen — and holds off while somebody is.
 Reading a long page without touching the mouse is then not the same as having
-walked away. `docs/plans/25-webcam-attention-keep-awake.md` is the plan it was
+walked away. `docs/development/plans/25-webcam-attention-keep-awake.md` is the plan it was
 built from.
 
 **It needs two things the rest of the camera does not**: the camera build of
@@ -415,7 +415,7 @@ so attention delays the cycle — the lock with it — and cannot hold it off: p
 thirty minutes beyond where the cycle would have started, it runs whatever the
 camera sees. With the lock at ten minutes that is three holds, and the lock at
 forty minutes at the latest. A keep-awake a photograph defeats is a nuisance; a
-lock it defeats would be a way in, which is the line `docs/FACE-UNLOCK.md`
+lock it defeats would be a way in, which is the line `docs/features/FACE-UNLOCK.md`
 draws for face unlock.
 
 **Standing down is the answer at every branch.** No model, no camera, the

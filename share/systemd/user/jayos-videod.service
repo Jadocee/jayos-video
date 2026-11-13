@@ -1,6 +1,6 @@
 [Unit]
 Description=Camera effects: read the webcam, apply effects, publish a virtual camera
-Documentation=https://github.com/jadocee/arch/blob/main/docs/CAMERA.md
+Documentation=https://github.com/jadocee/arch/blob/main/docs/features/CAMERA.md
 # The v4l2loopback module has to be loaded for there to be anywhere to publish.
 # Nothing here can load it -- that needs root -- so the daemon's own message
 # says how, and this unit simply fails to start until it has been done.

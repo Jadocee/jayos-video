@@ -5,7 +5,7 @@
 //! transitive crates into a workspace that has ten, adds about three minutes
 //! to a release build that currently takes thirty seconds, and produces a
 //! binary of around 17 MB, a third of all the other helpers together
-//! (docs/CAMERA.md, "Why it is opt-in", has the dated measurement). Somebody
+//! (docs/features/CAMERA.md, "Why it is opt-in", has the dated measurement). Somebody
 //! who wants a mirrored, zoomed, privacy-blurred webcam -- which is everything
 //! `effect.rs` does -- should not compile an inference engine to get it.
 //!
@@ -56,7 +56,7 @@ use std::path::{Path, PathBuf};
 ///
 /// Not in the repository. It is 462 KB of Apache-2.0 weights that would have to
 /// be licensed, attributed and kept in step; downloading it once is a step
-/// somebody takes deliberately, and `docs/CAMERA.md` gives the command.
+/// somebody takes deliberately, and `docs/features/CAMERA.md` gives the command.
 pub fn model_path() -> PathBuf {
     jayos_core::paths::state_dir("video").join("selfie-segmentation.onnx")
 }
