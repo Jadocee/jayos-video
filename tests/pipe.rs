@@ -13,9 +13,7 @@ use std::io::Write;
 use std::path::PathBuf;
 
 fn tmp(name: &str) -> PathBuf {
-    let mut p = std::env::temp_dir();
-    p.push(format!("qs-video-test-{}-{}", std::process::id(), name));
-    p
+    std::env::temp_dir().join(format!("qs-video-test-{}-{}", std::process::id(), name))
 }
 
 /// `frames` frames of a recognisable moving picture, as YUYV bytes.
