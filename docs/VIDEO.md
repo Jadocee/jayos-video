@@ -476,6 +476,65 @@ and is not what this reads.
 
 ---
 
+## On the Surface Laptop Studio 2
+
+The owner's machine. Checked on 2026-11-18 against what others report, since no
+Surface has run any of this here.
+
+- **Its front camera is a USB camera**, `045e:0c53` "Surface Camera Front",
+  driven by `uvcvideo` (a linux-hardware.org probe of a Laptop Studio 2,
+  dc4244caae, on a linux-surface 6.9 kernel). It is not one of the Intel IPU6
+  sensors that need libcamera, so the daemon reads it as it reads any webcam,
+  and `jayos-camera` reads its controls. linux-surface's issue #2185 (June
+  2026, a 6.19 linux-surface kernel) reports both cameras working as UVC,
+  frames captured. Their wiki's *Camera Support* page still marks the model
+  "?", and its *Supported Devices* table marks the cameras working. Arch's and
+  CachyOS's kernels build `uvcvideo`, but nobody has reported a stock kernel
+  on this machine. There is no rear camera.
+- **Its Windows Hello camera came first, and was taken for the webcam.** The
+  infrared camera is the same USB camera's second node. The daemon took the
+  first node offering a format it decodes, and GREY is one, so where the
+  infrared node came first the effects published it. The look at the screen
+  (*Keeping the screen awake*) opened it too, and so did the Camera page's
+  fallback. The daemon's chooser now passes over a node whose every format is
+  greyscale, which is `jayos-camera ir`'s own test, kept in one place
+  (`rust/crates/jayos-core/src/infrared.rs`). `jayos-camera list` marks each
+  node `infrared`, and the page falls back to a camera that is not, before one
+  that is. A camera named in `cameraDevice` is still honoured as named.
+  Where the infrared camera is the only one, the daemon says so rather than
+  publishing it.
+- **Its effects processor does nothing here.** Windows draws its Studio
+  Effects on the machine's Movidius VPU, which has no Linux driver. The
+  effects on this page run on the processor, as on any machine (*What it
+  costs*).
+- **Which formats and sizes it offers is not known.** `jayos-video probe`
+  says, on the machine, and *MJPEG cameras* below applies if it offers only
+  MJPEG at the size asked for.
+
+`rust/crates/jayos-video/src/choose.rs` and `jayos-core`'s tests hold the
+choice by the formats a node offers. `tools/test-camera-page.sh` holds the
+helper's mark and runs the page's fallback under Qt, with an infrared node
+listed first.
+
+**And not its metadata node, nor the infrared camera's name.** Since
+2026-11-18, two more things hold.
+
+- **A metadata node is not a camera.** Every UVC interface lists a metadata node
+  beside its picture, and with the infrared interface first, "the first node
+  that is not infrared" was the infrared camera's metadata node. `jayos-camera
+  list` marks each node `capture` where it enumerates capture formats at all,
+  from the same enumeration as `infrared` (`marks`, held by its tests). The
+  page's fallback, `hw.sh get webcam` and the webcam overlay take the first
+  colour picture.
+- **The camera is remembered by path.** Both cameras in the one USB device
+  claim one `by-id` name, so the one the page remembered could open the
+  infrared camera on another boot. It is the `by-path` name now
+  (`docs/features/FACE-UNLOCK.md`, *On the Surface Laptop Studio 2*), and
+  jayos-videod reads the same key.
+
+A name remembered before this is still a `by-id` one until the camera is chosen
+again on the page.
+
 ## What is not here
 
 **Background images.** A photograph behind you needs an image decoder — another
