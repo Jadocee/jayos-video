@@ -516,6 +516,25 @@ choice by the formats a node offers. `tools/test-camera-page.sh` holds the
 helper's mark and runs the page's fallback under Qt, with an infrared node
 listed first.
 
+**And not its metadata node, nor the infrared camera's name.** Since
+2026-11-18, two more things hold.
+
+- **A metadata node is not a camera.** Every UVC interface lists a metadata node
+  beside its picture, and with the infrared interface first, "the first node
+  that is not infrared" was the infrared camera's metadata node. `jayos-camera
+  list` marks each node `capture` where it enumerates capture formats at all,
+  from the same enumeration as `infrared` (`marks`, held by its tests). The
+  page's fallback, `hw.sh get webcam` and the webcam overlay take the first
+  colour picture.
+- **The camera is remembered by path.** Both cameras in the one USB device
+  claim one `by-id` name, so the one the page remembered could open the
+  infrared camera on another boot. It is the `by-path` name now
+  (`docs/features/FACE-UNLOCK.md`, *On the Surface Laptop Studio 2*), and
+  jayos-videod reads the same key.
+
+A name remembered before this is still a `by-id` one until the camera is chosen
+again on the page.
+
 ## What is not here
 
 **Background images.** A photograph behind you needs an image decoder — another
