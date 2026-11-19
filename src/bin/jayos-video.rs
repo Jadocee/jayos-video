@@ -340,7 +340,7 @@ fn stray_positionals(args: &Args) -> Option<String> {
     }
     Some(format!(
         "jayos-video pipe takes no arguments of its own, and got: {}\n\
-         write the values onto their flags -- --size=1280x720, not --size 1280x720",
+         write the values onto their flags: --size=1280x720, not --size 1280x720",
         stray.join(" ")
     ))
 }
@@ -356,7 +356,7 @@ fn pipe(args: &Args) -> ExitCode {
     let out_fmt = args.value("out-format").unwrap_or(in_fmt);
 
     let Some((width, height)) = parse_size(size) else {
-        return emit::failure(format!("{size} is not a size; write it as 1280x720"));
+        return emit::failure(format!("{size} is not a size. Write it as 1280x720"));
     };
     if width % 2 != 0 {
         return emit::failure(format!("{width} is an odd width, which 4:2:2 cannot carry"));
@@ -404,8 +404,8 @@ fn pipe(args: &Args) -> ExitCode {
     #[cfg(not(feature = "segmentation"))]
     if args.has("segment") {
         return emit::failure(
-            "this jayos-video was built without --features segmentation; \
-             see docs/features/CAMERA.md",
+            "this jayos-video was built without --features segmentation \
+             (see docs/features/CAMERA.md)",
         );
     }
 
@@ -634,7 +634,7 @@ fn look(args: &Args) -> ExitCode {
         args.value("model").map(PathBuf::from).unwrap_or_else(jayos_video::face::model_path);
     if !model.exists() {
         return emit::failure(format!(
-            "no face model at {}; docs/features/CAMERA.md, \"Keeping the screen awake\", has the command",
+            "no face model at {} (docs/features/CAMERA.md, \"Keeping the screen awake\", has the command)",
             model.display()
         ));
     }
@@ -649,7 +649,7 @@ fn look(args: &Args) -> ExitCode {
         let size = args.value("size").unwrap_or("640x480");
         let format = args.value("format").unwrap_or("YUYV");
         let Some((width, height)) = parse_size(size) else {
-            return emit::failure(format!("{size} is not a size; write it as 640x480"));
+            return emit::failure(format!("{size} is not a size. Write it as 640x480"));
         };
         let Some(fourcc) = parse_fourcc(format) else {
             return emit::failure(format!("{format} is not a format this reads"));
@@ -682,7 +682,7 @@ fn look(args: &Args) -> ExitCode {
         Ok(c) => c,
         Err(e) if e.raw_os_error() == Some(libc::EBUSY) => {
             return emit::failure(format!(
-                "{} is in use -- the effects daemon, a call or the lock screen has it",
+                "{} is in use: the effects daemon, a call or the lock screen has it",
                 node.display()
             ));
         }
@@ -732,7 +732,7 @@ fn probe_model(args: &Args) -> ExitCode {
     {
         let _ = path;
         emit::failure(
-            "this jayos-video was built without --features segmentation; see docs/features/CAMERA.md",
+            "this jayos-video was built without --features segmentation (see docs/features/CAMERA.md)",
         )
     }
 }

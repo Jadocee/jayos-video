@@ -164,7 +164,7 @@ fn apply_set(current: &Settings, key: &str, value: &str) -> Result<Settings, Str
     if !map.contains_key(key) {
         let mut known: Vec<&str> = map.keys().map(|k| k.as_str()).collect();
         known.sort_unstable();
-        return Err(format!("{key} is not a setting; try one of: {}", known.join(", ")));
+        return Err(format!("{key} is not a setting. Try one of: {}", known.join(", ")));
     }
     map.insert(key.to_owned(), parsed);
     let mut next: Settings = serde_json::from_value(doc).map_err(|e| format!("{key}: {e}"))?;
@@ -415,7 +415,7 @@ impl Daemon {
                 serde_json::to_string(&self.settings).unwrap_or_else(err_json)
             }
             "" => err_json("no command"),
-            other => err_json(format!("{other} is not a command; try status, get, set or reset")),
+            other => err_json(format!("{other} is not a command. Try status, get, set or reset")),
         }
     }
 
@@ -462,7 +462,7 @@ fn plan(args: &Args) -> Result<Plan, String> {
 
     let camera = choice.camera.ok_or(choice.why)?;
     let output = choice.output.ok_or_else(|| {
-        "no v4l2loopback device to publish on -- is the module loaded? \
+        "no v4l2loopback device to publish on. Is the module loaded? \
          `sudo modprobe v4l2loopback exclusive_caps=1 card_label=\"Arch Virtual Camera\"`"
             .to_string()
     })?;
@@ -471,7 +471,7 @@ fn plan(args: &Args) -> Result<Plan, String> {
         Some(text) => {
             let (w, h) = text
                 .split_once(['x', 'X'])
-                .ok_or_else(|| format!("{text} is not a size; write it as 1280x720"))?;
+                .ok_or_else(|| format!("{text} is not a size. Write it as 1280x720"))?;
             let w: u32 = w.trim().parse().map_err(|_| format!("{text} is not a size"))?;
             let h: u32 = h.trim().parse().map_err(|_| format!("{text} is not a size"))?;
             if w % 2 != 0 {
@@ -663,7 +663,7 @@ fn check(args: &Args) -> ExitCode {
     let error = if choice.camera.is_none() {
         Some(choice.why.clone())
     } else if !module_loaded {
-        Some("no v4l2loopback device to publish on -- is the module loaded?".into())
+        Some("no v4l2loopback device to publish on. Is the module loaded?".into())
     } else {
         None
     };
