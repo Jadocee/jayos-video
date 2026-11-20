@@ -60,7 +60,7 @@
 /// with nothing to say why.
 const _: () = assert!(
     std::mem::size_of::<usize>() == 8,
-    "this ABI is transcribed for 64-bit userspace; see the module header"
+    "this ABI is transcribed for 64-bit userspace (see the module header)"
 );
 
 // ── ioctl numbers ────────────────────────────────────────────────────────────
@@ -377,7 +377,7 @@ const _: () = assert!(
 );
 const _: () = assert!(
     std::mem::offset_of!(Format, raw) == 8,
-    "the fmt union starts at offset 8, not 4 -- see the module header"
+    "the fmt union starts at offset 8, not 4 (see the module header)"
 );
 
 impl Format {
@@ -495,7 +495,7 @@ const _: () = assert!(
 // are pinned because they are what a mis-transcription actually moves.
 const _: () = assert!(
     std::mem::offset_of!(Buffer, timestamp) == 24,
-    "timestamp is at 24, not 20 -- struct timeval is 8-aligned"
+    "timestamp is at 24, not 20, because struct timeval is 8-aligned"
 );
 const _: () = assert!(std::mem::offset_of!(Buffer, timecode) == 40, "timecode follows timestamp");
 const _: () = assert!(std::mem::offset_of!(Buffer, sequence) == 56, "sequence follows timecode");
@@ -559,7 +559,7 @@ const _: () = assert!(
 );
 const _: () = assert!(
     std::mem::offset_of!(StreamParm, raw) == 4,
-    "this union really is at offset 4 -- unlike v4l2_format's"
+    "this union really is at offset 4, unlike v4l2_format's"
 );
 
 /// `struct v4l2_captureparm`, 40 bytes. The first arm of the union above.

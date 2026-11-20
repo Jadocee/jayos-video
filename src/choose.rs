@@ -130,12 +130,12 @@ fn why_none(found: bool, saw_capture: bool, saw_undecodable: bool, saw_infrared:
     if found {
         String::new()
     } else if saw_undecodable {
-        "a camera was found but it offers no format this can read -- \
+        "a camera was found but it offers no format this can read. \
          MJPEG-only cameras are not supported yet"
             .into()
     } else if saw_infrared {
-        "only an infrared camera was found -- the one face unlock uses, not a \
-         webcam; name it as cameraDevice to use it anyway"
+        "only an infrared camera was found (the one face unlock uses, not a \
+         webcam). Name it as cameraDevice to use it anyway"
             .into()
     } else if saw_capture {
         "a capture device was found but could not be asked what it offers".into()

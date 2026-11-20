@@ -110,13 +110,13 @@ impl Output {
                 if taken { io::ErrorKind::AddrInUse } else { io::ErrorKind::InvalidInput },
                 if taken {
                     format!(
-                        "{} already has a producer -- with exclusive_caps=1 the device reports \
+                        "{} already has a producer. With exclusive_caps=1 the device reports \
                          itself as a capture node once something is streaming to it",
                         node.display()
                     )
                 } else {
                     format!(
-                        "{} is not an output device -- is the v4l2loopback module loaded, and \
+                        "{} is not an output device. Is the v4l2loopback module loaded, and \
                          is this the right node?",
                         node.display()
                     )
@@ -166,7 +166,7 @@ impl Output {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 format!(
-                    "{} would not take {}; it chose {} instead",
+                    "{} would not take {}, and chose {} instead",
                     node.display(),
                     abi::fourcc_name(fourcc),
                     abi::fourcc_name(format.pixelformat)

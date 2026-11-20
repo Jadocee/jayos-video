@@ -107,7 +107,7 @@ pub fn ensure_private_dir(path: &std::path::Path) -> std::io::Result<fs::File> {
         Err(e) if matches!(e.raw_os_error(), Some(libc::ELOOP) | Some(libc::ENOTDIR)) => {
             let what = match fs::symlink_metadata(path) {
                 Ok(m) if m.file_type().is_symlink() => {
-                    "a symbolic link; this daemon will not write through one"
+                    "a symbolic link, which this daemon will not write through"
                 }
                 _ => "not a directory",
             };
