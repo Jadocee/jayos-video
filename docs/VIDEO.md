@@ -30,29 +30,38 @@ long as it runs — the light comes on and the real device becomes unavailable t
 anything wanting it exclusively — and that is not a thing to start at login
 because a package happened to ship it.
 
-```
-# once, as root: the virtual camera
-sudo pacman -S linux-headers v4l2loopback-dkms
-```
+The virtual camera is the install's. `bootstrap.d/80-desktop.sh` installs
+`v4l2loopback-dkms` with the running kernel's headers, and since 2026-11-20,
+by the owner's call "Fix any issues from the log", `install.d/60-system.sh`
+writes its two files with no question wherever `modinfo` finds the module,
+and loads it where it is not loaded: `system/etc/modprobe.d/jayos-video.conf`,
+its options, to `/etc/modprobe.d/`, and
+`system/etc/modules-load.d/jayos-video.conf`, which loads it at every boot, to
+`/etc/modules-load.d/`. The options are these:
 
 ```
-# /etc/modprobe.d/jayos-video.conf
 options v4l2loopback video_nr=10 card_label="Arch Virtual Camera" exclusive_caps=1 max_buffers=4
 ```
 
-```
-# /etc/modules-load.d/jayos-video.conf
-v4l2loopback
-```
+A file of somebody's own that already gives the module options, or already
+loads it, is kept and named in the run, and ours is not written beside it,
+since modprobe applies every options line it finds. A machine set up from this
+page before then has its two files as `jayos-video.conf` already, which the
+install finds current, or as `qs-video.conf` from before 2026-10-25, which it
+keeps. The module is loaded only once its options are in place, and never
+again over one already loaded, since that would take the device from whatever
+has it open. A loopback device reads no camera: it shows what `jayos-videod`
+writes to it, and nothing until the daemon is started. So the one step left
+is the daemon's:
 
 ```
-# then, as you
+# as you
 systemctl --user enable --now jayos-videod.service
 ```
 
-A machine set up before 2026-10-25 has the two files as `qs-video.conf`, which
-works the same: modprobe and systemd-modules-load read every `.conf` in those
-directories, whatever it is called. Its `qs-videod.service` is replaced at the next install, enabled and
+modprobe and systemd-modules-load read every `.conf` in those directories,
+whatever it is called. The step is `tools/test-installers.sh`'s, in a box
+with modinfo and modprobe stood in for; no module has been loaded here. Its `qs-videod.service` is replaced at the next install, enabled and
 started where it was (`install.d/30-services.sh`, *Helpers under their old
 names*).
 
