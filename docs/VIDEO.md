@@ -32,7 +32,7 @@ because a package happened to ship it.
 
 The virtual camera is the install's. `bootstrap.d/80-desktop.sh` installs
 `v4l2loopback-dkms` with the running kernel's headers, and since 2026-11-20,
-by the owner's call "Fix any issues from the log", `install.d/60-system.sh`
+`install.d/60-system.sh`
 writes its two files with no question wherever `modinfo` finds the module,
 and loads it where it is not loaded: `system/etc/modprobe.d/jayos-video.conf`,
 its options, to `/etc/modprobe.d/`, and
@@ -487,7 +487,7 @@ and is not what this reads.
 
 ## On the Surface Laptop Studio 2
 
-The owner's machine. Checked on 2026-11-18 against what others report, since no
+One of the two machines this tree is for. Checked on 2026-11-18 against what others report, since no
 Surface has run any of this here.
 
 - **Its front camera is a USB camera**, `045e:0c53` "Surface Camera Front",
