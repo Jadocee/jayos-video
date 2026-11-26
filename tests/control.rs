@@ -8,8 +8,8 @@
 //! have had the daemon chmod an arbitrary directory to 0700 and put
 //! `daemon.sock` and `daemon.lock` inside it.
 //!
-//! Reported by delarosa1312/omarchy-sony-xm5 (MIT), `docs/hardening.md`, "The
-//! runtime directory", against their own Python daemon; the identical hole was
+//! Reported against another project's Python daemon (read, not run); the
+//! identical hole was
 //! in both copies of this function this tree held -- the Sony daemon's, which
 //! has since moved (jayos-sony-xm5: src/sony/mod.rs has the long comment, and
 //! tests/sony_publish.rs the same experiment).
