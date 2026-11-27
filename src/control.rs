@@ -154,10 +154,9 @@ fn c_name(name: &str) -> std::io::Result<CString> {
 /// `Env::hold` for (jayos-sony-xm5: src/bin/jayos-sony.rs). This takes the path,
 /// so `tests/control.rs` can hand it one.
 ///
-/// NOT OUR FINDING: `delarosa1312/omarchy-sony-xm5` (MIT, Copyright (c) 2026
-/// Delarosa1312), `docs/hardening.md`, "The runtime directory".
-/// The Sony daemon's `bind` (jayos-sony-xm5: src/sony/serve.rs) has the same
-/// rule and the quotation.
+/// NOT OUR FINDING: a report against another daemon's runtime directory, read
+/// and not run. The Sony daemon's `bind` (jayos-sony-xm5: src/sony/serve.rs)
+/// has the same rule.
 pub fn clear_stale_socket(path: &std::path::Path) -> std::io::Result<()> {
     match fs::symlink_metadata(path) {
         Ok(meta) if meta.file_type().is_socket() => {
