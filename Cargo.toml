@@ -37,19 +37,14 @@ libc = { workspace = true }
 default = []
 segmentation = ["dep:tract-onnx"]
 
-# THE LOCK CARRIES A PIN FOR THIS, and it is not optional.
-#
-# tract reaches `liquid-core` -- a templating engine, inside an inference
-# library -- which reaches `kstring`, whose 2.0.4 requires rustc 1.96 while
-# this workspace builds on 1.94.1. Cargo resolves optional dependencies whether
-# or not the feature is on, so WITHOUT the pin the whole workspace stops
-# building the moment this line exists, feature or no feature.
-#
-# `cargo update -p kstring --precise 2.0.2` is what put it in Cargo.lock. If
-# that entry is ever lost, every crate here fails to build with an error naming
-# a package nothing in this repository asked for.
+# CARGO RESOLVES THIS WHETHER OR NOT THE FEATURE IS ON, so its whole tree
+# sets the workspace's floor: tract reaches `liquid-core` -- a templating
+# engine, inside an inference library -- which reaches `kstring`, whose newest
+# release declares rust 1.96. The workspace's `rust-version` is that, so the
+# MSRV-aware resolver takes it, where a lower floor once needed
+# `cargo update -p kstring --precise` to hold an older one in Cargo.lock.
 [dependencies.tract-onnx]
-version = "0.21"
+version = "0.23"
 optional = true
 
 [lints.rust]

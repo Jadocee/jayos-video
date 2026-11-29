@@ -166,7 +166,9 @@ mod backend {
     use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
     use tract_onnx::prelude::*;
 
-    type Model = SimplePlan<TypedFact, Box<dyn TypedOp>, Graph<TypedFact, Box<dyn TypedOp>>>;
+    // tract 0.23's into_runnable gives the plan behind an Arc, whose `run`
+    // takes it so; 0.21's gave the plan itself.
+    type Model = Arc<TypedRunnableModel>;
 
     /// A loaded model.
     pub struct Segmenter {
@@ -211,7 +213,7 @@ mod backend {
             .map_err(|e| e.to_string())?
             .into();
             let out = self.model.run(tvec!(tensor.into())).map_err(|e| e.to_string())?;
-            let view = out[0].to_array_view::<f32>().map_err(|e| e.to_string())?;
+            let view = out[0].to_plain_array_view::<f32>().map_err(|e| e.to_string())?;
             let values: Vec<f32> = view.iter().copied().collect();
             Ok(quantise(&values, MODEL_WIDTH, MODEL_HEIGHT))
         }
