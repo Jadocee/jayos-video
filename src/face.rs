@@ -225,7 +225,7 @@ pub struct Head<'a> {
 pub fn decode(heads: &[Head<'_>], side: usize, threshold: f32) -> Result<Vec<Face>, String> {
     let mut faces = Vec::new();
     for h in heads {
-        if h.stride == 0 || side % h.stride != 0 {
+        if h.stride == 0 || !side.is_multiple_of(h.stride) {
             return Err(format!("stride {} does not divide {side}", h.stride));
         }
         let cols = side / h.stride;
@@ -390,7 +390,9 @@ mod backend {
     use std::path::Path;
     use tract_onnx::prelude::*;
 
-    type Model = SimplePlan<TypedFact, Box<dyn TypedOp>, Graph<TypedFact, Box<dyn TypedOp>>>;
+    // tract 0.23's into_runnable gives the plan behind an Arc, whose `run`
+    // takes it so; 0.21's gave the plan itself.
+    type Model = Arc<TypedRunnableModel>;
 
     /// A loaded detector, and the order its outputs come back in.
     pub struct Detector {
@@ -457,7 +459,7 @@ mod backend {
             let out = self.model.run(tvec!(tensor.into())).map_err(|e| e.to_string())?;
             let mut flat: Vec<Vec<f32>> = Vec::with_capacity(out.len());
             for t in out.iter() {
-                let view = t.to_array_view::<f32>().map_err(|e| e.to_string())?;
+                let view = t.to_plain_array_view::<f32>().map_err(|e| e.to_string())?;
                 flat.push(view.iter().copied().collect());
             }
             let get = |i: usize| flat.get(i).map(Vec::as_slice).unwrap_or(&[]);

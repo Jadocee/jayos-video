@@ -474,7 +474,7 @@ fn plan(args: &Args) -> Result<Plan, String> {
                 .ok_or_else(|| format!("{text} is not a size. Write it as 1280x720"))?;
             let w: u32 = w.trim().parse().map_err(|_| format!("{text} is not a size"))?;
             let h: u32 = h.trim().parse().map_err(|_| format!("{text} is not a size"))?;
-            if w % 2 != 0 {
+            if !w.is_multiple_of(2) {
                 return Err(format!("{w} is an odd width, which 4:2:2 cannot carry"));
             }
             (w, h)

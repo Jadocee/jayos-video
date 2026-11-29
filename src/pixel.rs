@@ -117,7 +117,7 @@ impl Frame {
     /// trusted, because every effect indexes these planes with arithmetic
     /// derived from `width` and `height`.
     pub fn is_consistent(&self) -> bool {
-        self.width % 2 == 0
+        self.width.is_multiple_of(2)
             && self.y.len() == self.width * self.height
             && self.u.len() == self.chroma_width() * self.height
             && self.v.len() == self.u.len()
@@ -227,7 +227,7 @@ pub fn decode(
     src: &[u8],
     out: &mut Frame,
 ) -> Result<(), PixelError> {
-    if width % 2 != 0 {
+    if !width.is_multiple_of(2) {
         return Err(PixelError::OddWidth(width));
     }
     if let Some(need) = frame_size(fourcc, width, height) {
