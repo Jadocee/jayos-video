@@ -49,7 +49,7 @@ pub fn nodes(dir: &Path) -> Vec<PathBuf> {
 /// sensor. Those conditions are not decoration: a machine can have an
 /// infrared sensor or an MJPEG-only camera on a lower node number than the
 /// webcam, and picking by node number alone finds it. The infrared one was
-/// found anyway until 2026-11-18, since GREY is a format this crate reads: a
+/// once found anyway, since GREY is a format this crate reads: a
 /// Windows Hello camera -- the Surface Laptop Studio 2's is one USB camera
 /// with its webcam (jayos_core::infrared) -- came before the webcam and was
 /// the camera the effects published.

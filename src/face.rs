@@ -17,8 +17,8 @@
 //!
 //! WHETHER TRACT LOADS IT AT ALL was the question this whole feature waited
 //! on (docs/development/plans/25-webcam-attention-keep-awake.md), because the segmentation
-//! model did not load as published -- `onnx.rs` exists for that. RUN on
-//! 2026-11-07 in the build container, `jayos-video probe-model` over the
+//! model did not load as published -- `onnx.rs` exists for that. RUN in
+//! the build container, `jayos-video probe-model` over the
 //! published file with tract 0.21.17: it reads, optimises and runs as
 //! published, with no rewrite. Its input is a fixed `1x3x640x640` and its
 //! twelve outputs are the four heads below at three strides. So
@@ -28,7 +28,7 @@
 //! reads and optimises too, with symbolic height and width; it was not run,
 //! and is not what this reads.)
 //!
-//! WHAT IT COSTS, measured the same day on the same container -- the Xeon at
+//! WHAT IT COSTS, measured on the same container -- the Xeon at
 //! 2.10GHz `segment.rs`'s numbers come from -- with no camera: the frames were
 //! still photographs replayed through `pipe.rs`'s file source.
 //!
