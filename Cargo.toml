@@ -37,12 +37,14 @@ libc = { workspace = true }
 default = []
 segmentation = ["dep:tract-onnx"]
 
-# CARGO RESOLVES THIS WHETHER OR NOT THE FEATURE IS ON, so its whole tree
-# sets the workspace's floor: tract reaches `liquid-core` -- a templating
-# engine, inside an inference library -- which reaches `kstring`, whose newest
-# release declares rust 1.96. The workspace's `rust-version` is that, so the
-# MSRV-aware resolver takes it, where a lower floor once needed
-# `cargo update -p kstring --precise` to hold an older one in Cargo.lock.
+# CARGO RESOLVES THIS WHETHER OR NOT THE FEATURE IS ON, so its whole tree is
+# in the workspace's lock: 73 crates nothing else here reaches, among them
+# every dependency whose declared floor is above rusqlite's 1.89, parking_lot
+# 0.13's 1.95 the highest. Its `kstring`, through a templating engine inside
+# an inference library, once set the workspace's `rust-version` (the header of
+# rust/Cargo.toml), and the resolve no longer holds it.
+# docs/development/plans/38-jayos-video-repository.md takes this crate, and the
+# whole tree with it, to a repository of its own.
 [dependencies.tract-onnx]
 version = "0.23"
 optional = true
