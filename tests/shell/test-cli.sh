@@ -2,14 +2,19 @@
 #
 # The camera pipeline's contracts, exercised through the real binary.
 #
-#   tools/test-video.sh
+#   tests/shell/test-cli.sh
+#
+# Runs the programs in JAYOS_VIDEO_BIN_DIR, or target/release, or
+# target/debug, the first that holds both. tools/check.sh points it at the
+# debug build it has just made, and packaging/steps.sh's check at the release
+# build it is about to package.
 #
 # WHY THIS EXISTS, NEXT TO THE RUST TESTS
 #
-# `cargo test -p jayos-video` covers the arithmetic: the format conversions, the
-# effects, the engine. It cannot cover the COMMAND LINE, and the command line is
-# where this went wrong once already -- `jayos-video pipe --size 320x240` parsed as
-# a valueless `--size` plus a stray positional, and the helper that papers over
+# `cargo test` covers the arithmetic: the format conversions, the effects, the
+# engine. It cannot cover the COMMAND LINE, and the command line is where this
+# went wrong once already -- `jayos-video pipe --size 320x240` parsed as a
+# valueless `--size` plus a stray positional, and the helper that papers over
 # that spelling hands the FIRST positional to every flag that asks. Four flags,
 # one value, and the failure was "/tmp/clip.yuyv is not a size". A unit test
 # would not have found it because a unit test does not type a command line.
@@ -24,19 +29,26 @@
 
 set -uo pipefail
 
-SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-BIN="$SRC/rust/target/release/jayos-video"
-DAEMON="$SRC/rust/target/release/jayos-videod"
+SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+if [[ -n "${JAYOS_VIDEO_BIN_DIR:-}" ]]; then
+    DIR=$JAYOS_VIDEO_BIN_DIR
+elif [[ -x "$SRC/target/release/jayos-video" && -x "$SRC/target/release/jayos-videod" ]]; then
+    DIR="$SRC/target/release"
+else
+    DIR="$SRC/target/debug"
+fi
+BIN="$DIR/jayos-video"
+DAEMON="$DIR/jayos-videod"
 
 if [[ ! -x "$BIN" ]]; then
-    echo "  jayos-video is not built: run cargo build --release --manifest-path $SRC/rust/Cargo.toml" >&2
+    echo "  no jayos-video in $DIR: run cargo build, or set JAYOS_VIDEO_BIN_DIR" >&2
     exit 2
 fi
 
 PASS=0
 FAIL=0
 SKIP=0
-WORK="$(mktemp -d "${TMPDIR:-/tmp}/qs-video-test.XXXXXX")"
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/jayos-video-test.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
 
 check() {
@@ -73,9 +85,9 @@ no() {
 # A case that could not run, which is neither a pass nor a failure. Without jq
 # this suite dropped `jayos-video devices` and `jayos-video status` into the grey
 # uncounted sentence at the else below, and ended green on a smaller run with a
-# smaller pass count and nothing saying why; install.sh's skips_within() has the
-# rest. No colour and a two-space gutter, so it lines up with fail above and
-# matches the `^  skip ` the installer greps for.
+# smaller pass count and nothing saying why. No colour and a two-space gutter,
+# so it lines up with fail above and matches the `^  skip ` tools/check.sh
+# collects, as JayOS's install.sh does.
 skip() { printf '  skip %s\n' "$1"; SKIP=$((SKIP + 1)); }
 
 # ── a clip to work on ────────────────────────────────────────────────────────
@@ -171,10 +183,8 @@ no "a misspelled setting is refused rather than ignored" \
 # The settings page runs these on its open path. They must produce a document
 # rather than hanging or printing a diagnostic, on a machine with no camera and
 # no daemon -- which is exactly what a fresh install is.
-# jq, not python3. Tasks #3 to #10 of this repository removed Python from the
-# tree entirely, and a test suite that reaches for it to parse a line of JSON
-# puts it back -- on the one machine where it is least likely to be there, a
-# fresh install running the installer's checks. jq is in the core package list.
+# jq, not python3: JayOS has no Python, and a suite that reached for it to parse
+# a line of JSON would put it back. jq is in the recipes' checkdepends.
 if command -v jq >/dev/null 2>&1; then
     for verb in devices status; do
         out=$("$BIN" "$verb" 2>/dev/null)
@@ -207,7 +217,7 @@ fi
 # ── the verbs that take arguments ────────────────────────────────────────────
 #
 # `set` and `probe` were BOTH off by one -- `positional(1)` and `(2)` where
-# `jayos_core::cli` counts from 0 after the subcommand -- so each fell straight
+# `support::cli` counts from 0 after the subcommand -- so each fell straight
 # through to its own usage message and had never once worked. The whole
 # settings page's write path was dead, and nothing here noticed because the
 # suite only ever exercised the JSON verbs and `pipe`, none of which takes a
@@ -263,9 +273,9 @@ if command -v jq >/dev/null 2>&1; then
 else
     # Two things drop out of here, not one, and the second is invisible from
     # this line: the segment report itself, and -- because BUILT never learns
-    # the answer -- the `--segment is refused when not built in` case at :291,
+    # the answer -- the `--segment is refused when not built in` case below,
     # whose `[[ "$BUILT" == "false" ]]` is simply false for "unknown". A sweep
-    # that converted only the obvious jq guard at :190 left both uncounted.
+    # that converted only the obvious jq guard above left both uncounted.
     skip "the segmentation report not exercised: jq is not installed"
     skip "and with it the refusal of --segment on a build without the feature"
     BUILT=unknown
@@ -291,6 +301,22 @@ ok "an unparseable background colour falls back" \
 if [[ "$BUILT" == "false" ]]; then
     no "--segment is refused when the feature is not built in" \
         "$BIN" pipe --in="$CLIP" --size=${W}x${H} --segment
+fi
+
+# And with the model, where this machine has it -- the package's, or one in
+# the state directory for a checkout: the published file runs through the
+# whole pipeline, a mask a frame, and the clip comes out whole. Whether the
+# mask is a good one is a picture's question, not a gradient's.
+if [[ "$BUILT" == "true" ]]; then
+    SEG_MODEL=$("$BIN" segment 2>/dev/null | jq -r 'select(.model_present) | .model_path' 2>/dev/null)
+    if [[ -n "$SEG_MODEL" ]]; then
+        ok "with the segmentation model, a background blur runs over the clip" \
+            "$BIN" pipe --in="$CLIP" --out="$WORK/seg.yuyv" --size=${W}x${H} --segment \
+                --settings='{"background":"blur"}'
+        check "and keeps its length" "$want_bytes" "$(stat -c%s "$WORK/seg.yuyv" 2>/dev/null)"
+    else
+        skip "the segmentation model through pipe not exercised: no model installed (the jayos-video package installs it)"
+    fi
 fi
 
 # ── what was not checked ─────────────────────────────────────────────────────

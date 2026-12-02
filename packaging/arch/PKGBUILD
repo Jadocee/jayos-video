@@ -1,0 +1,92 @@
+# Maintainer: Jadocee
+#
+# jayos-video, built from the checkout this file sits in.
+#
+#   cd packaging/arch && makepkg -si
+#
+# THIS IS THE RECIPE FOR A CHECKOUT, NOT FOR A RELEASE
+#
+# Everything but the models comes from the working tree two directories up,
+# whatever it holds -- committed or not, so somebody changing a program builds
+# and installs the change without pushing it first. JayOS carries its own
+# recipe for the other case, an install of the release it pins by tag and by
+# commit (JayOS: pkgbuilds/jayos-video/PKGBUILD; docs/RELEASES.md here).
+#
+# Both recipes do nothing but name their sources and call packaging/steps.sh,
+# which holds every build flag, every proof and the file list once. Its
+# header says why. The install file beside this one is the exception, since
+# makepkg reads it from here and nowhere else.
+#
+# THE THREE SOURCES are the two models and the face model's licence, which
+# are not in the repository (docs/VIDEO.md, *The models*). They are
+# contract/sources.txt's lines, written out: makepkg reads a recipe's sources
+# before anything of the tree runs, so a recipe cannot read them from a file.
+# tests/shell/test-packaging.sh holds these two arrays to that file, and
+# steps.sh's package checks each file against it again.
+#
+# pkgver is VERSION, written out, and Cargo.toml's version says the same:
+# tests/shell/test-packaging.sh holds the three to each other. A pkgver()
+# function would make makepkg rewrite this file on every build, and a recipe
+# that edits itself in a checkout is a recipe whose diff nobody can read.
+
+pkgname=jayos-video
+pkgver=1.0.0
+pkgrel=1
+pkgdesc="Camera effects for the JayOS shell: a daemon that reads the webcam, applies effects and background blur, and publishes a virtual camera"
+arch=('x86_64' 'aarch64')
+url="https://github.com/Jadocee/jayos-video"
+# MIT for the code and the face model, Apache-2.0 for the segmentation model.
+license=('MIT' 'Apache-2.0')
+# glibc and gcc-libs for the two binaries, whose NEEDED list is libc, libm,
+# libgcc_s and the loader (steps.sh's check proves it on every build); tract
+# is Rust throughout. systemd for the user unit and for modules-load.d, which
+# loads the virtual camera's module at boot; kmod for the modprobe the install
+# file runs. tests/shell/test-packaging.sh holds this list, and JayOS's copy
+# of it, to each other.
+depends=('glibc' 'gcc-libs' 'systemd' 'kmod')
+# The virtual camera is a kernel module built by DKMS against each kernel's
+# headers, which a package that ships no kernel cannot choose for the
+# machine. Without it the daemon has nowhere to publish and says so; `look`
+# and `pipe`, which read a camera or a file and publish nothing, need none.
+optdepends=('v4l2loopback-dkms: the virtual camera jayos-videod publishes on')
+# cargo is provided by the rustup package as well as by rust, so either
+# toolchain satisfies makepkg; git for JayOS's recipe's source line, kept here
+# so that both recipes ask for the same makedepends; and mold, which
+# packaging/steps.sh links with and refuses to build without.
+makedepends=('cargo' 'git' 'mold')
+# jq, which tests/shell's suites read the programs' JSON with; binutils'
+# readelf comes with base-devel.
+checkdepends=('jq')
+# !lto: the release profile's own LTO covers the Rust, and makepkg's would
+# add -flto=auto to C flags that reach nothing here. !debug: the profile
+# strips, so a -debug split package would be empty.
+options=('!lto' '!debug')
+install=jayos-video.install
+source=("selfie-segmentation.onnx::https://huggingface.co/onnx-community/mediapipe_selfie_segmentation_landscape/resolve/2497d5bec26c626c7b3c4edc6e1fefc21b64f6c3/onnx/model.onnx"
+        "face-detection-yunet.onnx::https://media.githubusercontent.com/media/opencv/opencv_zoo/48b10fa505aeb51fbd127fc60a5c660040e823b7/models/face_detection_yunet/face_detection_yunet_2023mar.onnx"
+        "face-detection-yunet.LICENSE::https://raw.githubusercontent.com/opencv/opencv_zoo/48b10fa505aeb51fbd127fc60a5c660040e823b7/models/face_detection_yunet/LICENSE")
+sha256sums=('7a0adcfdb1715d3b0ff0f61486d8a181c33f4a208343a5abfccbc6540e872d24'
+            '8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4'
+            'c83b8120c50ccbd4c4f96edf53141bdd566ebb8f8e9227e415326aa1b1aba958')
+
+# The checkout: two levels above this file. makepkg sets startdir to its
+# physical working directory already; realpath is for a caller that sets it
+# another way, as tests/shell/test-packaging.sh does.
+_tree() { realpath "$startdir/../.."; }
+_steps() { bash "$(_tree)/packaging/steps.sh" "$@"; }
+
+prepare() {
+    _steps fetch
+}
+
+build() {
+    _steps build
+}
+
+check() {
+    _steps check
+}
+
+package() {
+    _steps package "$pkgdir" "$srcdir"
+}

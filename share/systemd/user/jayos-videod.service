@@ -1,15 +1,20 @@
 [Unit]
 Description=Camera effects: read the webcam, apply effects, publish a virtual camera
-Documentation=https://github.com/jadocee/arch/blob/main/docs/features/CAMERA.md
+Documentation=https://github.com/Jadocee/jayos-video/blob/main/docs/VIDEO.md
 # The v4l2loopback module has to be loaded for there to be anywhere to publish.
-# Nothing here can load it -- that needs root -- so the daemon's own message
-# says how, and this unit simply fails to start until it has been done.
+# The package's modules-load.d file loads it at every boot, and its install
+# file loads it at once where it is built for the running kernel; a user unit
+# cannot load a module, so where neither has, the daemon's own message says
+# how, and this unit fails to start until it has been done.
+#
+# Installed into /usr/lib/systemd/user by the jayos-video package, off until
+# somebody turns the effects on (JayOS's Camera page enables it).
 After=graphical-session.target
 PartOf=graphical-session.target
 
 [Service]
 Type=simple
-ExecStart=%h/.local/bin/jayos-videod
+ExecStart=/usr/bin/jayos-videod
 # Restart, because the two things that stop it are transient: the loopback
 # module being reloaded, and a resume that reset the USB bus. A camera merely
 # unplugged does NOT stop it -- the daemon treats that as a state and keeps
