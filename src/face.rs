@@ -8,15 +8,16 @@
 //! also places the eyes, the nose and the mouth answers it.
 //!
 //! YUNET, the detector `howdy-next` already uses to find a face before it
-//! matches one (docs/features/FACE-UNLOCK.md, *It does not need python-dlib*). The file
-//! read here is opencv_zoo's `face_detection_yunet_2023mar.onnx`, 232,589
-//! bytes, MIT-licensed; docs/features/CAMERA.md, *Keeping the screen awake*, has the
-//! command and its sha256. Like the segmentation model it is not in the
-//! repository: weights are a thing to license, attribute and keep in step,
-//! and fetching them is a step somebody takes deliberately.
+//! matches one (JayOS's docs/features/FACE-UNLOCK.md, *It does not need
+//! python-dlib*). The file read here is opencv_zoo's
+//! `face_detection_yunet_2023mar.onnx`, 232,589 bytes, MIT-licensed;
+//! docs/VIDEO.md, *The face model*, has where it comes from and its sha256.
+//! Like the segmentation model it is not in the repository: the recipes
+//! download it at a pinned commit and check it against that sha256
+//! (contract/sources.txt), and the package installs it with its licence.
 //!
 //! WHETHER TRACT LOADS IT AT ALL was the question this whole feature waited
-//! on (docs/development/plans/25-webcam-attention-keep-awake.md), because the segmentation
+//! on (JayOS's docs/development/plans/25-webcam-attention-keep-awake.md), because the segmentation
 //! model did not load as published -- `onnx.rs` exists for that. RUN in
 //! the build container, `jayos-video probe-model` over the
 //! published file with tract 0.21.17: it reads, optimises and runs as
@@ -52,10 +53,13 @@
 use crate::pixel::Frame;
 use std::path::PathBuf;
 
-/// Where the model is looked for, beside the segmentation model.
+/// Where the model is, beside the segmentation model (`models.rs`).
 pub fn model_path() -> PathBuf {
-    jayos_core::paths::state_dir("video").join("face-detection-yunet.onnx")
+    crate::models::find(MODEL_FILE)
 }
+
+/// The model's file name, in the package's directory and the state directory.
+pub const MODEL_FILE: &str = "face-detection-yunet.onnx";
 
 /// The sha256 of the published file this module was written against.
 ///
@@ -294,8 +298,8 @@ pub fn faces(heads: &[Head<'_>], scale: f32) -> Result<Vec<Face>, String> {
 /// fraction of the distance between them, and still count as facing.
 ///
 /// 0.5 is the middle; a head turned to profile carries the nose past the far
-/// eye. Read off the stills it was set against (docs/features/CAMERA.md, *Keeping the
-/// screen awake*, has them): of 66 faces in ten group photographs, 56 read
+/// eye. Read off the stills it was set against (docs/VIDEO.md, *The face
+/// model*, has them): of 66 faces in ten group photographs, 56 read
 /// 0.32-0.68 and ten 0.23-0.29, 0.72-0.84 or -0.03. Looked at by eye in the
 /// five photographs that hold all ten, every one of the ten is a head turned
 /// a quarter or more, eight of them with the eyes still on the camera, and

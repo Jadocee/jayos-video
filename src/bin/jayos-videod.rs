@@ -48,13 +48,13 @@
 //! forever, and retries the open every couple of seconds. Nothing else in the
 //! process notices.
 
-use jayos_core::{cli::Args, emit, store};
 use jayos_video::choose::{choose, remembered_camera};
 use jayos_video::control::{self, Bound};
 use jayos_video::effect::{Pipeline, Settings};
 use jayos_video::mask::Mask;
 use jayos_video::pixel::{self, Frame};
 use jayos_video::segment::{self, Worker};
+use jayos_video::support::{cli::Args, emit, store};
 use jayos_video::v4l2::abi::{self, fourcc_name, PixFormat};
 use jayos_video::v4l2::capture::{Capture, FRAME_TIMEOUT};
 use jayos_video::v4l2::output::Output;

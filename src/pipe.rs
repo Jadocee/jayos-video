@@ -13,7 +13,7 @@
 //! pair that talks to V4L2, and one pair that reads and writes files. The file
 //! pair is not a mock -- it is a real feature, `jayos-video pipe`, which is how
 //! someone reproduces a complaint about the picture without owning the camera
-//! that produced it. It is also what `tools/test-video.sh` drives.
+//! that produced it. It is also what `tests/shell/test-cli.sh` drives.
 //!
 //! The same code runs in both cases. That is the point: a test that exercised a
 //! parallel implementation would prove something about the parallel

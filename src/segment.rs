@@ -1,17 +1,16 @@
 //! Finding the person: the segmentation model, and the thread it runs on.
 //!
 //! THE ONLY PART OF THIS CRATE THAT NEEDS A NEURAL NETWORK, and it is behind a
-//! feature flag for a reason worth stating in numbers. `tract-onnx` brings 119
-//! transitive crates into a workspace that has ten, adds about three minutes
-//! to a release build that currently takes thirty seconds, and produces a
-//! binary of around 17 MB, a third of all the other helpers together
-//! (docs/features/CAMERA.md, "Why it is opt-in", has the dated measurement). Somebody
-//! who wants a mirrored, zoomed, privacy-blurred webcam -- which is everything
-//! `effect.rs` does -- should not compile an inference engine to get it.
+//! feature flag, on by default, for a reason worth stating in numbers:
+//! `tract-onnx` is most of what this crate compiles, and most of the time and
+//! size of a release build (docs/VIDEO.md, *What segmentation costs a build*,
+//! has the measurement). The package builds it once per release, so it is on
+//! there (Cargo.toml says why); `--no-default-features` is the quick build
+//! for working on everything else, which is all `effect.rs` does.
 //!
-//! So `--features segmentation` is opt-in, the daemon says plainly when it was
-//! built without it, and `mask.rs` -- which is everything about what a mask is
-//! FOR -- is compiled and tested either way.
+//! So the daemon says plainly when it was built without it, and `mask.rs` --
+//! which is everything about what a mask is FOR -- is compiled and tested
+//! either way.
 //!
 //! WHAT WAS MEASURED, because the architecture follows from it
 //!
@@ -52,14 +51,28 @@ use crate::mask::Mask;
 use crate::pixel::Frame;
 use std::path::{Path, PathBuf};
 
-/// Where the model is looked for, under the state directory.
+/// Where the model is: the package's copy, or one in the state directory
+/// (`models.rs` says which wins, and why).
 ///
-/// Not in the repository. It is 462 KB of Apache-2.0 weights that would have to
-/// be licensed, attributed and kept in step; downloading it once is a step
-/// somebody takes deliberately, and `docs/features/CAMERA.md` gives the command.
+/// Not in the repository. It is 462 KB of Apache-2.0 weights, which the
+/// recipes download from the publisher at a pinned commit and check against
+/// its sha256 (contract/sources.txt), rather than a copy kept here that
+/// would have to be licensed, attributed and kept in step.
 pub fn model_path() -> PathBuf {
-    jayos_core::paths::state_dir("video").join("selfie-segmentation.onnx")
+    crate::models::find(MODEL_FILE)
 }
+
+/// The model's file name, in the package's directory and the state directory.
+pub const MODEL_FILE: &str = "selfie-segmentation.onnx";
+
+/// The sha256 of the published file this module was measured against:
+/// `onnx/model.onnx` of onnx-community/mediapipe_selfie_segmentation_landscape
+/// at commit 2497d5bec26c626c7b3c4edc6e1fefc21b64f6c3, 462,338 bytes.
+///
+/// Not checked at load, as the face model's is not; contract/sources.txt pins
+/// the same hash for the recipes, and tests/shell/test-packaging.sh holds the
+/// two to each other.
+pub const MODEL_SHA256: &str = "7a0adcfdb1715d3b0ff0f61486d8a181c33f4a208343a5abfccbc6540e872d24";
 
 /// What the model expects. Both are properties of the published file rather
 /// than choices, and neither model accepts any other size.

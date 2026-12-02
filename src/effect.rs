@@ -101,8 +101,8 @@
 //! ON DUPLICATING THE CAMERA'S OWN CONTROLS
 //!
 //! Brightness, contrast, gamma and saturation are things a UVC webcam usually
-//! implements ITSELF, and `jayos-camera set` already writes them -- the Camera
-//! page draws whatever the device reports. Doing in software what the sensor
+//! implements ITSELF, and JayOS's `jayos-camera set` already writes them -- its
+//! Camera page draws whatever the device reports. Doing in software what the sensor
 //! can do in hardware is worse: the camera applies its correction before
 //! quantising to eight bits, and this applies it after, so the software version
 //! throws away levels the hardware version keeps.
@@ -111,8 +111,8 @@
 //! of cheap sensors declare no gamma control and some declare nothing at all,
 //! and a control that exists only on some machines is not something a settings
 //! page can rely on. The rule the interface should state, and which
-//! `docs/features/CAMERA.md` does, is: use the camera's own control when it has one, and
-//! these when it does not.
+//! docs/VIDEO.md and JayOS's Camera page do, is: use the camera's own control
+//! when it has one, and these when it does not.
 
 use crate::mask::{self, Mask};
 use crate::pixel::{clamp8, Frame, NEUTRAL};

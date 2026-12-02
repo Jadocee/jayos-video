@@ -9,10 +9,10 @@
 //! Moved here unchanged from `bin/jayos-videod.rs`, with its tests.
 
 use crate::pixel;
+use crate::support::infrared;
+use crate::support::store;
 use crate::v4l2::abi;
 use crate::v4l2::dev::{Device, Direction};
-use jayos_core::infrared;
-use jayos_core::store;
 use std::path::{Path, PathBuf};
 
 /// One end of the pipeline, chosen.
@@ -51,7 +51,7 @@ pub fn nodes(dir: &Path) -> Vec<PathBuf> {
 /// webcam, and picking by node number alone finds it. The infrared one was
 /// once found anyway, since GREY is a format this crate reads: a
 /// Windows Hello camera -- the Surface Laptop Studio 2's is one USB camera
-/// with its webcam (jayos_core::infrared) -- came before the webcam and was
+/// with its webcam (support::infrared) -- came before the webcam and was
 /// the camera the effects published.
 pub fn choose(dir: &Path, want_camera: Option<&str>, want_output: Option<&str>) -> Choice {
     let mut camera = None;
@@ -150,7 +150,7 @@ fn why_none(found: bool, saw_capture: bool, saw_undecodable: bool, saw_infrared:
 /// who chose their camera there has already answered this question, and asking
 /// it twice in two places is how the two come to disagree.
 pub fn remembered_camera() -> Option<String> {
-    let settings: serde_json::Value = store::read_json(jayos_core::paths::settings_path())?;
+    let settings: serde_json::Value = store::read_json(crate::support::paths::settings_path())?;
     let name = settings.get("cameraDevice")?.as_str()?.trim().to_owned();
     if name.is_empty() {
         return None;

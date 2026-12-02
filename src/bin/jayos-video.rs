@@ -37,15 +37,15 @@
 //!     owning the camera that produced it;
 //!   * it is how the effects are previewed while being adjusted, with no
 //!     virtual device involved;
-//!   * it is how `tools/test-video.sh` exercises the whole pipeline on a build
+//!   * it is how `tests/shell/test-cli.sh` exercises the whole pipeline on a build
 //!     machine with no camera and no kernel module -- the same decode, the same
 //!     effects, the same encode, with files at the two ends.
 
-use jayos_core::{cli::Args, emit, store};
 use jayos_video::control;
 use jayos_video::effect::Settings;
 use jayos_video::pipe::{Engine, Masker, RawSink, RawSource, Shape, Source};
 use jayos_video::pixel;
+use jayos_video::support::{cli::Args, emit, store};
 use jayos_video::v4l2::abi::{self, fourcc_name};
 use jayos_video::v4l2::capture::Capture;
 use jayos_video::v4l2::dev::{Device, Direction};
@@ -321,7 +321,7 @@ fn parse_fourcc(text: &str) -> Option<u32> {
 /// THE FLAGS TAKE THEIR VALUES WITH AN `=`, and this is worth explaining
 /// because it is not a style preference.
 ///
-/// `jayos_core::cli` does not pair `--name value`: its header says so, and gives
+/// `support::cli` does not pair `--name value`: its header says so, and gives
 /// the reason -- the scripts these replaced treated `--unread` as a flag and
 /// `--limit 3` as two separate arguments, so guessing differently would eat a
 /// positional. The `value_or_next` helper that papers over it returns the FIRST
@@ -405,7 +405,7 @@ fn pipe(args: &Args) -> ExitCode {
     if args.has("segment") {
         return emit::failure(
             "this jayos-video was built without --features segmentation \
-             (see docs/features/CAMERA.md)",
+             (docs/VIDEO.md, *Background blur and replacement*)",
         );
     }
 
@@ -634,7 +634,7 @@ fn look(args: &Args) -> ExitCode {
         args.value("model").map(PathBuf::from).unwrap_or_else(jayos_video::face::model_path);
     if !model.exists() {
         return emit::failure(format!(
-            "no face model at {} (docs/features/CAMERA.md, \"Keeping the screen awake\", has the command)",
+            "no face model at {} (the jayos-video package installs it; docs/VIDEO.md, *The face model*)",
             model.display()
         ));
     }
@@ -714,7 +714,8 @@ fn face_report() -> ExitCode {
 }
 
 /// `jayos-video probe-model FILE`: whether tract loads, optimises and runs a
-/// model as published -- the question docs/development/plans/25 waited on, as a command.
+/// model as published -- the question the look waited on before it was built,
+/// as a command.
 fn probe_model(args: &Args) -> ExitCode {
     let Some(path) = args.positional(0) else {
         return emit::failure("usage: jayos-video probe-model FILE.onnx");
@@ -732,7 +733,7 @@ fn probe_model(args: &Args) -> ExitCode {
     {
         let _ = path;
         emit::failure(
-            "this jayos-video was built without --features segmentation (see docs/features/CAMERA.md)",
+            "this jayos-video was built without --features segmentation (docs/VIDEO.md, *The face model*)",
         )
     }
 }
