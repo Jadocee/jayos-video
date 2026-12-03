@@ -1015,7 +1015,10 @@ fn blacken(frame: &mut Frame) {
 ///
 /// 16.16 fixed point. The rectangle is in source pixels; the destination is
 /// always the full plane.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "two planes with their sizes and a rectangle, as each of the four callers holds them"
+)]
 fn sample_plane(
     src: &[u8],
     sw: usize,
