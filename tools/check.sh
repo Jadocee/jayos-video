@@ -18,9 +18,10 @@
 #
 # What runs: every script's syntax, the contract against the code, the crate
 # built with segmentation and tested, then built and tested without it -- the
-# quick build Cargo.toml promises still compiles -- rustfmt's verdict, and
-# then every tests/shell/test-*.sh, the ones that run a program over the debug
-# build just made rather than whatever release build an earlier run left.
+# quick build Cargo.toml promises still compiles -- clippy's verdict under the
+# crate's rust-version, rustfmt's verdict, and then every
+# tests/shell/test-*.sh, the ones that run a program over the debug build just
+# made rather than whatever release build an earlier run left.
 # tools/release.sh runs this over a worktree of the commit it is asked to tag,
 # and the release workflow runs it at the tag.
 
@@ -148,6 +149,17 @@ rust_checks() {
     env "${link[@]}" cargo test --locked || return 1
     env "${link[@]}" CARGO_TARGET_DIR="$ROOT/target/no-default" cargo test --locked --no-default-features || return 1
     echo "  built and tested with segmentation and without it"
+    # clippy, warnings refused, under the rust-version Cargo.toml declares:
+    # its incompatible_msrv lint names a call that version does not have, so
+    # the floor the manifest states is one the code keeps. Over the build with
+    # segmentation, the one the package ships. A counted skip where clippy is
+    # not installed, as rustfmt's below.
+    if cargo clippy --version >/dev/null 2>&1; then
+        env "${link[@]}" cargo clippy --locked --all-targets -- -D warnings || return 1
+        echo "  clippy finds nothing, the crate's rust-version among it"
+    else
+        echo "  skip clippy not exercised: cargo clippy is not installed"
+    fi
     if cargo fmt --version >/dev/null 2>&1; then
         cargo fmt --check || return 1
         echo "  the crate is formatted as rustfmt.toml says"
