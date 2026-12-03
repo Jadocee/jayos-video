@@ -1,0 +1,42 @@
+# The virtual camera's module, loaded now where it can be.
+#
+# The package installs /usr/lib/modules-load.d/jayos-video.conf, which loads
+# v4l2loopback at every boot, and /usr/lib/modprobe.d/jayos-video.conf, its
+# options. Neither acts before the next boot, so a machine that installs the
+# package and turns the effects on at once would have a daemon with nowhere to
+# publish until it restarted. This loads the module now, with those options,
+# where it is built for the running kernel and not loaded already -- which is
+# what JayOS's installer did when it wrote the two files itself.
+#
+# A module already loaded keeps the options it was loaded with: unloading it
+# would take the virtual camera away from whatever has it open, so that is
+# said and left to the next boot. Nothing here fails the install: the files
+# are in place, and the next boot applies them.
+#
+# Two recipes carry this file -- packaging/arch/PKGBUILD's and JayOS's
+# pkgbuilds/jayos-video -- since makepkg reads an install file from beside the
+# recipe and never from its sources; JayOS vendors this one and holds its copy
+# to it byte for byte.
+
+# JAYOS_VIDEO_SYSFS is for tests/shell/test-packaging.sh, which runs these
+# functions against a module that is loaded and one that is not; pacman sets
+# nothing of the kind, so a real install reads /sys.
+_jayos_video_module() {
+    if [[ -d "${JAYOS_VIDEO_SYSFS:-/sys}/module/v4l2loopback" ]]; then
+        echo "  v4l2loopback is loaded already; its options here take effect at its next load"
+    elif ! modinfo v4l2loopback >/dev/null 2>&1; then
+        echo "  v4l2loopback is not built for this kernel (v4l2loopback-dkms), so there is no virtual camera yet"
+    elif modprobe v4l2loopback; then
+        echo "  loaded v4l2loopback, so the camera effects have a virtual camera to publish on"
+    else
+        echo "  modprobe could not load v4l2loopback; dkms status says whether it is built for this kernel"
+    fi
+}
+
+post_install() {
+    _jayos_video_module
+}
+
+post_upgrade() {
+    _jayos_video_module
+}

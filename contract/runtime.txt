@@ -1,0 +1,18 @@
+# The files jayos-video and jayos-videod write and read, one a line as
+# <kind> <path>. Written by hand: JayOS's Camera page, webcam.sh, doctor and
+# idle service read what the daemon writes, and JayOS writes the setting the
+# daemon reads. $STATE is ~/.local/state/quickshell/video, or
+# $QS_STATE_VIDEO; $RUN is $XDG_RUNTIME_DIR/quickshell/video, or
+# $QS_RUN_VIDEO, its root resolved as JayOS's paths.sh resolves it; and
+# $SETTINGS is JayOS's settings.json, read for its cameraDevice key alone.
+# A model is read from the state directory only where the package's is not
+# there (src/models.rs). src/control.rs and
+# src/choose.rs are where each is named; tests/shell/test-cli.sh runs the
+# client against them.
+writes $STATE/effects.json
+writes $STATE/status.json
+writes $RUN/daemon.sock
+writes $RUN/daemon.lock
+reads $SETTINGS cameraDevice
+reads /usr/share/jayos-video/models/selfie-segmentation.onnx
+reads /usr/share/jayos-video/models/face-detection-yunet.onnx

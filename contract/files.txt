@@ -1,0 +1,24 @@
+# Every path the jayos-video package installs, relative to /, one a line.
+# Written by hand: the package's promise of where things are, which JayOS
+# reads to find its commands, the daemon's unit and the virtual camera's
+# drop-ins. A test, tests/shell/test-packaging.sh, runs packaging/steps.sh's
+# package verb and holds what it installs to this list exactly, both ways.
+usr/bin/jayos-video
+usr/bin/jayos-videod
+usr/lib/modprobe.d/jayos-video.conf
+usr/lib/modules-load.d/jayos-video.conf
+usr/lib/systemd/user/jayos-videod.service
+usr/share/jayos-video/contract/README.md
+usr/share/jayos-video/contract/VERSION
+usr/share/jayos-video/contract/daemon-verbs.txt
+usr/share/jayos-video/contract/files.txt
+usr/share/jayos-video/contract/runtime.txt
+usr/share/jayos-video/contract/settings.txt
+usr/share/jayos-video/contract/sources.txt
+usr/share/jayos-video/contract/status-keys.txt
+usr/share/jayos-video/contract/steps.txt
+usr/share/jayos-video/contract/verbs.txt
+usr/share/jayos-video/models/face-detection-yunet.onnx
+usr/share/jayos-video/models/selfie-segmentation.onnx
+usr/share/licenses/jayos-video/LICENSE
+usr/share/licenses/jayos-video/face-detection-yunet.LICENSE

@@ -1,0 +1,60 @@
+[package]
+name = "jayos-video"
+description = "Webcam capture, pixel effects, and a virtual camera to publish them on"
+# VERSION, written out; tests/shell/test-packaging.sh holds this, VERSION and
+# packaging/arch/PKGBUILD's pkgver to each other.
+version = "1.0.0"
+edition = "2021"
+# The highest floor any dependency declares, which is what sets it: parking_lot
+# 0.13's 1.95 (with parking_lot_core 0.10 and lock_api 0.5), reached through
+# tract's ONNX loader, then tract-onnx 0.23's 1.91. "3" below is the
+# MSRV-aware resolver, which picks the newest version of each dependency whose
+# floor is not above this one, so a dependency whose next release raises its
+# floor cannot break the build `--locked` promises. Arch's rust and the rustup
+# toolchain JayOS's bootstrap selects are both above it.
+rust-version = "1.95"
+license = "MIT"
+repository = "https://github.com/Jadocee/jayos-video"
+resolver = "3"
+
+# NO SQLite and no HTTP client, deliberately: what this links is libc, serde
+# and, for segmentation and the face detector, tract. packaging/steps.sh's
+# check holds the release binaries to linking nothing depends= does not
+# install, so a crate that brought a C library with it would fail the build.
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+libc = "0.2"
+tract-onnx = { version = "0.23", optional = true }
+
+# SEGMENTATION IS ON BY DEFAULT HERE, where it was opt-in in JayOS. There a
+# rebuild of every helper paid for it -- about three minutes and a 17 MB
+# binary on each `install.sh`, for a feature most machines never used -- so
+# it waited behind QS_VIDEO_SEGMENTATION=1. Here a release is built once per
+# version, by makepkg, so the package builds the whole pipeline and ships the
+# two models it needs beside it.
+#
+# `--no-default-features` is the quick build for working on everything else:
+# the masks' upsampling, feathering and compositing (`mask.rs`) and the face
+# detector's decode and facing test (`face.rs`) are compiled and tested either
+# way. The feature adds only the parts that run a model, and the face detector
+# rides it rather than a feature of its own, since it is the same engine.
+[features]
+default = ["segmentation"]
+segmentation = ["dep:tract-onnx"]
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+
+# JayOS's release profile when these lived there: fat LTO, one codegen unit
+# and panic = "abort", for a daemon the shell restarts when it ends and a
+# client run once per question.
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true

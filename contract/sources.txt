@@ -1,0 +1,15 @@
+# The files the jayos-video package downloads beside the release, one a line
+# as <name> <sha256> <url>. Written by hand: both recipes name each among
+# their sources as <name>::<url> with this sha256, makepkg checks it, and
+# packaging/steps.sh's package verb checks it again before installing a .onnx
+# under /usr/share/jayos-video/models/ and a .LICENSE under
+# /usr/share/licenses/jayos-video/. tests/shell/test-packaging.sh holds this
+# repository's recipe, and the hashes src/segment.rs and src/face.rs name, to
+# this list; JayOS holds its recipe to its vendored copy.
+#
+# Each URL names a commit, never a branch, so two builds a day apart download
+# one file. The segmentation model is Apache-2.0 (its model card); the face
+# model is MIT, and its licence file is the third line.
+selfie-segmentation.onnx 7a0adcfdb1715d3b0ff0f61486d8a181c33f4a208343a5abfccbc6540e872d24 https://huggingface.co/onnx-community/mediapipe_selfie_segmentation_landscape/resolve/2497d5bec26c626c7b3c4edc6e1fefc21b64f6c3/onnx/model.onnx
+face-detection-yunet.onnx 8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4 https://media.githubusercontent.com/media/opencv/opencv_zoo/48b10fa505aeb51fbd127fc60a5c660040e823b7/models/face_detection_yunet/face_detection_yunet_2023mar.onnx
+face-detection-yunet.LICENSE c83b8120c50ccbd4c4f96edf53141bdd566ebb8f8e9227e415326aa1b1aba958 https://raw.githubusercontent.com/opencv/opencv_zoo/48b10fa505aeb51fbd127fc60a5c660040e823b7/models/face_detection_yunet/LICENSE
