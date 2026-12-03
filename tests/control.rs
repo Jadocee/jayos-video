@@ -20,15 +20,55 @@
 //! as `Bound::take_in(dir)` -- testable without the `set_var` race `jayos-sony`
 //! grew `Env::hold` for (jayos-sony-xm5: src/bin/jayos-sony.rs).
 
+use std::ffi::{CString, OsString};
 use std::fs;
+use std::os::unix::ffi::OsStringExt;
 use std::os::unix::fs::PermissionsExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 fn work(name: &str) -> PathBuf {
     let base = std::env::temp_dir().join(format!("qs-video-control-{name}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&base);
     fs::create_dir_all(&base).expect("a working directory");
     base
+}
+
+/// A directory of its own under /tmp, for the three tests that bind a socket
+/// by its path, removed with everything in it when the test ends, whether it
+/// passed or failed.
+///
+/// Not `work`'s, under `std::env::temp_dir()`: a socket's path has to fit in
+/// `sun_path`, 108 bytes with the NUL that ends it, and a long TMPDIR put
+/// `<TMPDIR>/qs-video-control-same-name-<pid>/run/daemon.sock` past that, so
+/// those tests failed at a `bind` of their own, not at the daemon's:
+/// `Bound::take_in` binds through its directory's descriptor, by a name that
+/// is short however deep the directory is. Under `/tmp` the longest of their
+/// paths is about half the limit, and `mkdtemp` makes the directory 0700,
+/// under a name nobody else had, in a directory anybody can write to.
+struct SocketDir(PathBuf);
+
+impl SocketDir {
+    fn new(name: &str) -> SocketDir {
+        let template = CString::new(format!("/tmp/qs-video-control-{name}-XXXXXX"))
+            .expect("a template with no NUL in it");
+        let mut bytes = template.into_bytes_with_nul();
+        // SAFETY: `bytes` is a NUL-terminated buffer that outlives the call,
+        // and mkdtemp writes nothing but its six trailing X's.
+        let made = unsafe { libc::mkdtemp(bytes.as_mut_ptr().cast()) };
+        assert!(!made.is_null(), "mkdtemp: {}", std::io::Error::last_os_error());
+        bytes.pop();
+        SocketDir(PathBuf::from(OsString::from_vec(bytes)))
+    }
+
+    fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for SocketDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
 }
 
 fn mode_of(path: &std::path::Path) -> u32 {
@@ -75,7 +115,8 @@ fn a_real_directory_is_created_private_and_an_open_one_is_tightened() {
 
 #[test]
 fn only_a_socket_is_cleared_from_the_socket_path() {
-    let base = work("stale-socket");
+    let scratch = SocketDir::new("stale-socket");
+    let base = scratch.path();
 
     // The case the removal exists for: a real socket left by a daemon that was
     // killed. Bound by a listener that is then dropped, so the file survives
@@ -105,7 +146,6 @@ fn only_a_socket_is_cleared_from_the_socket_path() {
         assert_eq!(err.kind(), std::io::ErrorKind::AlreadyExists, "{what}: {err}");
         assert!(fs::symlink_metadata(path).is_ok(), "{what} at the socket path was deleted");
     }
-    let _ = fs::remove_dir_all(&base);
 }
 
 #[test]
@@ -139,7 +179,8 @@ fn a_directory_swapped_after_the_bind_is_not_where_the_socket_is_unlinked() {
     // PATH -- so a directory renamed away and replaced after the bind had the
     // daemon's exit delete the socket in the replacement, which it never
     // made, and leave its own behind in the directory that moved.
-    let base = work("swap");
+    let scratch = SocketDir::new("swap");
+    let base = scratch.path();
     let run = base.join("run");
     let bound = jayos_video::control::Bound::take_in(&run).expect("it binds");
     assert!(run.join("daemon.sock").exists(), "the bind made no socket to test against");
@@ -159,7 +200,6 @@ fn a_directory_swapped_after_the_bind_is_not_where_the_socket_is_unlinked() {
         "and left its own socket behind in the directory that moved"
     );
     drop(decoy);
-    let _ = fs::remove_dir_all(&base);
 }
 
 #[test]
@@ -169,7 +209,8 @@ fn only_the_socket_the_bind_made_is_unlinked_at_exit() {
     // descriptor alone does not tell the two apart; the inode does. The
     // newcomer gets a fresh inode number because the daemon's listener still
     // holds its own -- which is also why this cannot be flaky.
-    let base = work("same-name");
+    let scratch = SocketDir::new("same-name");
+    let base = scratch.path();
     let run = base.join("run");
     let sock = run.join("daemon.sock");
 
@@ -197,5 +238,4 @@ fn only_the_socket_the_bind_made_is_unlinked_at_exit() {
     assert!(sock.exists(), "the bind made no socket");
     drop(bound);
     assert!(fs::symlink_metadata(&sock).is_err(), "the daemon's own socket outlived it");
-    let _ = fs::remove_dir_all(&base);
 }
