@@ -12,8 +12,8 @@
 # and tools/publish-release.sh will not publish, against a file with no key
 # in it. Only the PUBLIC half of a key goes here. The line below is the
 # release key JayOS's .github/allowed_signers and the other jayos-*
-# packages' carry, so one key signs every release. docs/RELEASES.md, "Making
-# a release", has how.
+# packages' carry, so one key signs every release. docs/RELEASES.md,
+# "The key", has how.
 #
 # Both read this file as origin/main has it -- never as a tag's own tree has
 # it -- so a key added here counts only once main has taken it.

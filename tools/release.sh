@@ -156,7 +156,7 @@ git show refs/remotes/origin/main:.github/allowed_signers >"$SIGNERS" 2>/dev/nul
 [[ -n "$(release_signers_keys "$SIGNERS")" ]] \
     || refuse ".github/allowed_signers on origin/main holds no key yet" \
         "every release is refused until the public half of your signing key is in it" \
-        "(docs/RELEASES.md, \"Making a release\")"
+        "(docs/RELEASES.md, \"The key\")"
 
 # ── the check, over the commit ───────────────────────────────────────────────
 WORKTREE=$(mktemp -d "${TMPDIR:-/tmp}/jayos-video-release-tree.XXXXXX") || cannot "no temporary directory"
