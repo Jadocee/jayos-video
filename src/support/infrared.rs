@@ -10,7 +10,9 @@
 //! one USB camera, `045e:0c53` (linux-hardware.org probe dc4244caae, read)
 //! -- the effects would have published the infrared picture. The
 //! list was `jayos-camera`'s; it is here so the two cannot disagree about
-//! which node is which.
+//! which node is which. The jayos-video package, where the chooser went with
+//! the rest of the camera effects, carries its own copy of this file as
+//! `src/support/infrared.rs`, so a change here is a change there too.
 //!
 //! `Z16` and the other depth formats are deliberately absent: depth data is
 //! not a greyscale image of a face, and a node publishing only it is not

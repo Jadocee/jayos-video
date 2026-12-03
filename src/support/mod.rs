@@ -22,8 +22,13 @@
 //! The edits are two module paths -- `crate::emit` in `cli`, and a doc link in
 //! `emit` -- since the modules sit under `support` here.
 //!
+//! `infrared` was carried again from JayOS commit ab4ecbd1, JayOS's side of the
+//! move, whose header now says that this copy exists; the other four are
+//! unchanged in JayOS since b8372884.
+//!
 //! A fix to one copy is a fix to one copy: a change to any of these files in
-//! JayOS is carried here by hand, diffed from the commit above.
+//! JayOS is carried here by hand, diffed from the commit it was last carried
+//! from.
 
 pub mod cli;
 pub mod emit;

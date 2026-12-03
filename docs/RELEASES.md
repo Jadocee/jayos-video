@@ -47,6 +47,10 @@ signs it -- on `main`, and that `VERSION` at the tag is its version;
 commits since the release before it, counting only tags that verify as
 releases; and `publish` makes the GitHub release with them.
 
+Ubuntu's runner has no mold, the linker the recipe builds with, so the
+workflow installs it from Ubuntu's archive before the check. Without it the
+check links with Rust's own linker and lists that link as not exercised.
+
 Then, in JayOS, `tools/package-release.sh jayos-video <version> --apply` pins
 the release: it fetches the tag, verifies it against JayOS's own
 `.github/allowed_signers`, writes its version and commit into the recipe, and

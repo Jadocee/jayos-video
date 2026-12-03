@@ -17,9 +17,9 @@
 //! (contract/sources.txt), and the package installs it with its licence.
 //!
 //! WHETHER TRACT LOADS IT AT ALL was the question this whole feature waited
-//! on (JayOS's docs/development/plans/25-webcam-attention-keep-awake.md), because the segmentation
-//! model did not load as published -- `onnx.rs` exists for that. RUN in
-//! the build container, `jayos-video probe-model` over the
+//! on (JayOS's docs/features/CAMERA.md, *Keeping the screen awake*), because
+//! the segmentation model did not load as published -- `onnx.rs` exists for
+//! that. RUN in the build container, `jayos-video probe-model` over the
 //! published file with tract 0.21.17: it reads, optimises and runs as
 //! published, with no rewrite. Its input is a fixed `1x3x640x640` and its
 //! twelve outputs are the four heads below at three strides. So
