@@ -413,11 +413,13 @@ forbids "RestrictSUIDSGID: no setuid or setgid mode" 'S_ISUID|S_ISGID|0o[1-7][0-
 forbids "LockPersonality: no personality call" 'personality'
 forbids "MemoryDenyWriteExecute: nothing mapped executable" 'PROT_EXEC|mprotect'
 # And what the release profile's panic = "abort" makes of a panic: the
-# daemon's end, and the virtual camera's. eprintln! panics where stderr
-# refuses the line, so no print macro outside support/, JayOS's copies, which
-# print only as the daemon starts and ends: every line said from a thread the
-# daemon keeps running goes through journal, which cannot.
-check "no print macro outside support/: its threads' lines go through journal" "" \
+# daemon's end, and the virtual camera's. So no expect or unwrap, whose
+# failure the system or a client can bring; and no print macro outside
+# support/, JayOS's copies, which print only as the daemon starts and ends:
+# eprintln! panics where stderr refuses the line, and every line said from a
+# thread the daemon keeps running goes through journal, which cannot.
+forbids "panic = \"abort\": no expect or unwrap in the daemon's code" '\.(expect|unwrap)\('
+check "and no print macro outside support/: its threads' lines go through journal" "" \
     "$(for f in "${DAEMON_SRC[@]}"; do
         [[ "$f" == "$ROOT/src/support/"* ]] && continue
         awk '/^#\[cfg\(test\)\]/ { exit } /^[[:space:]]*\/\// { next } { print FILENAME ":" FNR ": " $0 }' "$f"

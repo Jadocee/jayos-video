@@ -598,22 +598,23 @@ fn run(args: &Args, once: bool) -> ExitCode {
     // The socket thread. It accepts and forwards; it does not answer, because
     // the answer is a fact about state the video loop owns. A connection it
     // cannot take or serve is `control::serve`'s to ride out, so a process
-    // short of descriptors keeps its video and answers again once it is not.
+    // short of descriptors keeps its video and answers again once it is not;
+    // a thread it cannot have at all is a failure to start, said as one.
     let (tx, rx) = mpsc::channel::<Command>();
-    let listener = bound.listener.try_clone().expect("a listener can be cloned");
-    std::thread::spawn(move || {
-        control::serve(&listener, |line| {
-            let (reply_tx, reply_rx) = mpsc::channel();
-            if tx.send(Command { line: line.to_owned(), reply: reply_tx }).is_err() {
-                return err_json("the daemon is stopping");
-            }
-            // Bounded: the video loop drains this once per frame, so an
-            // answer is at most a frame away unless it has stopped.
-            reply_rx
-                .recv_timeout(Duration::from_secs(2))
-                .unwrap_or_else(|_| err_json("the daemon did not answer in time"))
-        });
+    let serving = control::serve_in_background(&bound.listener, move |line| {
+        let (reply_tx, reply_rx) = mpsc::channel();
+        if tx.send(Command { line: line.to_owned(), reply: reply_tx }).is_err() {
+            return err_json("the daemon is stopping");
+        }
+        // Bounded: the video loop drains this once per frame, so an answer is
+        // at most a frame away unless it has stopped.
+        reply_rx
+            .recv_timeout(Duration::from_secs(2))
+            .unwrap_or_else(|_| err_json("the daemon did not answer in time"))
     });
+    if let Err(why) = serving {
+        return emit::failure(why);
+    }
 
     let mut last_status = Instant::now();
     let mut since_status = 0u64;

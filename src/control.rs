@@ -470,6 +470,30 @@ pub fn serve(listener: &UnixListener, mut answer: impl FnMut(&str) -> String) {
     }
 }
 
+/// Serve `listener` through [`serve`] on a thread of its own, for the life of
+/// the process, or say why that thread cannot be had.
+///
+/// BOTH OF WHAT IT TAKES THE SYSTEM CAN REFUSE: the thread's own handle on the
+/// listener is a descriptor, which a process out of them has none of, and the
+/// thread needs a stack the system may not map. Each was a panic in the
+/// daemon's `run` -- an `expect`, and `thread::spawn`'s own -- which under the
+/// release profile's `panic = "abort"` ended the daemon on SIGABRT, the cause
+/// left in a panic message, where every other failure to start is a line
+/// saying why and an exit status. Now each is an error, with what could not
+/// be done and its cause, for the daemon to report so.
+pub fn serve_in_background(
+    listener: &UnixListener,
+    answer: impl FnMut(&str) -> String + Send + 'static,
+) -> Result<(), String> {
+    let listener = listener
+        .try_clone()
+        .map_err(|e| format!("the control socket could not be handed to its thread: {e}"))?;
+    std::thread::Builder::new()
+        .spawn(move || serve(&listener, answer))
+        .map_err(|e| format!("the control socket's thread could not be started: {e}"))?;
+    Ok(())
+}
+
 /// Read one line from a client and write back one reply.
 ///
 /// ONE COMMAND PER CONNECTION, answered and closed, which is the whole

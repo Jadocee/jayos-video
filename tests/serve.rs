@@ -149,6 +149,15 @@ fn serving_survives_running_out_of_descriptors() {
     // `accept` is one with nothing to hold what it would return.
     let full = server.ask("fill");
     assert!(full.starts_with("full "), "{full}");
+    // The daemon's own start with no descriptor for its thread's handle on
+    // the listener: an error saying so, where an `expect` ended the daemon.
+    let shared = server.ask("share");
+    assert!(
+        shared.starts_with(
+            "refused: the control socket could not be handed to its thread: Too many open files"
+        ),
+        "{shared}"
+    );
     assert_eq!(server.ask("serve"), "serving");
     std::thread::sleep(Duration::from_secs(1));
     let cpu: u64 = server.ask("cpu").strip_prefix("cpu ").and_then(|n| n.parse().ok()).expect("µs");
@@ -224,6 +233,88 @@ fn serving_survives_running_out_of_descriptors() {
     assert!(tries >= 4, "only {tries} failures counted in a second and more of them");
 }
 
+#[test]
+fn a_server_started_in_the_background_answers() {
+    // The case the two below are measured against: a function that always
+    // failed would pass both of them.
+    let scratch = SocketDir::new("background");
+    let socket = scratch.path().join("daemon.sock");
+    let listener = std::os::unix::net::UnixListener::bind(&socket).expect("a listener");
+    jayos_video::control::serve_in_background(&listener, |line| format!("pong {line}"))
+        .expect("the server starts");
+    let mut client = UnixStream::connect(&socket).expect("it connects");
+    client.set_read_timeout(Some(PATIENCE)).expect("a read timeout");
+    writeln!(client, "status").expect("the line is sent");
+    let mut reply = String::new();
+    BufReader::new(&client).read_line(&mut reply).expect("an answer");
+    assert_eq!(reply, "pong status\n");
+}
+
+/// The variable that makes this program, run again, the child of
+/// `a_thread_the_system_will_not_start_is_an_error_not_a_panic`: the
+/// directory it binds in.
+const NO_THREAD: &str = "JAYOS_VIDEO_TEST_NO_THREAD_RUN";
+
+#[test]
+fn a_thread_the_system_will_not_start_is_an_error_not_a_panic() {
+    if let Some(run) = std::env::var_os(NO_THREAD) {
+        return start_with_no_room_for_a_thread(Path::new(&run));
+    }
+    let test = "a_thread_the_system_will_not_start_is_an_error_not_a_panic";
+    let scratch = SocketDir::new("no-thread");
+    let out = Command::new(std::env::current_exe().expect("this test's own program"))
+        .args(["--exact", test, "--nocapture", "--test-threads=1", "--quiet"])
+        .env(NO_THREAD, scratch.path().join("run"))
+        // A thread's stack is two MiB unless this says less, and the child's
+        // ceiling leaves room for less.
+        .env_remove("RUST_MIN_STACK")
+        .output()
+        .expect("the child runs");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let told: Vec<&str> =
+        stdout.lines().filter_map(|line| line.split_once(MARK).map(|(_, what)| what)).collect();
+    assert!(
+        out.status.success(),
+        "a thread the system refused ended the process: {:?}\n{}",
+        out.status,
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(told.len(), 1, "{stdout}");
+    assert!(
+        told[0].starts_with("refused: the control socket's thread could not be started: "),
+        "{}",
+        told[0]
+    );
+}
+
+/// The child's half: bind, then lower the ceiling on its address space to
+/// what it has mapped and half a MiB more -- room for what starting a thread
+/// allocates, and none for the thread's own stack -- and start the server.
+fn start_with_no_room_for_a_thread(run: &Path) {
+    let bound = jayos_video::control::Bound::take_in(run).expect("the child binds");
+    let status = fs::read_to_string("/proc/self/status").expect("its status");
+    let mapped_kib: u64 = status
+        .lines()
+        .find_map(|line| line.strip_prefix("VmSize:"))
+        .and_then(|rest| rest.trim().strip_suffix("kB"))
+        .and_then(|kib| kib.trim().parse().ok())
+        .expect("its VmSize");
+    let mut limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+    // SAFETY: `limit` is a live struct for getrlimit to fill.
+    let got = unsafe { libc::getrlimit(libc::RLIMIT_AS, &mut limit) };
+    assert_eq!(got, 0, "getrlimit: {}", std::io::Error::last_os_error());
+    limit.rlim_cur = ((mapped_kib + 512) * 1024).min(limit.rlim_max);
+    // SAFETY: as above. Lowering the soft limit asks for no privilege.
+    let set = unsafe { libc::setrlimit(libc::RLIMIT_AS, &limit) };
+    assert_eq!(set, 0, "setrlimit: {}", std::io::Error::last_os_error());
+    let started =
+        jayos_video::control::serve_in_background(&bound.listener, |line| format!("pong {line}"));
+    tell(&match started {
+        Ok(()) => "started".to_owned(),
+        Err(why) => format!("refused: {why}"),
+    });
+}
+
 /// The server's half: this program run again with `SERVER` set, holding the
 /// socket and doing as the test says on stdin, a line at a time, until stdin
 /// ends.
@@ -258,6 +349,15 @@ fn be_the_server(run: &Path) {
                     }
                 }
                 tell(&format!("full {}", held.len()));
+            }
+            "share" => {
+                let started = jayos_video::control::serve_in_background(&bound.listener, |line| {
+                    format!("pong {line}")
+                });
+                tell(&match started {
+                    Ok(()) => "started".to_owned(),
+                    Err(why) => format!("refused: {why}"),
+                });
             }
             "serve" => {
                 let listener = listener.take().expect("the server is started once");
