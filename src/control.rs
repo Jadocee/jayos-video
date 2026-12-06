@@ -29,7 +29,7 @@ use std::os::fd::{AsRawFd, FromRawFd};
 use std::os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::support::paths;
 
@@ -346,6 +346,135 @@ pub const MAX_LINE: usize = 4096;
 /// How long a connection may hold the accept loop without finishing its line.
 const IDLE: Duration = Duration::from_secs(3);
 
+/// How long the server waits after a connection it could not take or serve,
+/// before it asks for the next.
+///
+/// The failure this is for is the process out of descriptors, and `accept`
+/// then fails at once, every time, whether or not a client is waiting: Linux
+/// reserves the new descriptor before it looks at the queue (net/socket.c,
+/// `__sys_accept4_file`, read; `tests/serve.rs` sees the failure said with no
+/// client waiting). A loop that went straight back to it would spin a core
+/// the video loop needs for as long as the shortage lasted. A tenth of a
+/// second costs a waiting client little against the two seconds
+/// `jayos-video` waits for an answer, and costs the core nothing.
+pub const BACK_OFF: Duration = Duration::from_millis(100);
+
+/// How long after a line about one lapse the next lapse waits to be said.
+///
+/// A shortage at the edge of the limit comes and goes with whatever else the
+/// process holds open for a moment -- the status file is rewritten every
+/// second -- so lapses can follow one another for as long as it lasts, and a
+/// line for each would write the journal as fast as clients connect.
+pub const QUIET: Duration = Duration::from_secs(60);
+
+/// What the server has said of the connections it could not take or serve.
+///
+/// A LAPSE IS SAID ONCE, at its first failure, with its cause, and its end
+/// once, with how many failed in it: a process out of descriptors fails every
+/// connection it is offered, and a line for each would write the journal at
+/// the rate it is asked. A lapse that begins within [`QUIET`] of the last line
+/// is said once that time has passed, if it lasts that long, and its failures
+/// until then are counted into the line that says it, so a shortage that
+/// comes and goes says at most two lines in any [`QUIET`].
+///
+/// It decides what to say and nothing else -- the caller writes the line and
+/// waits [`BACK_OFF`] -- so that `tests/serve.rs` can step it through an hour
+/// of failures without a clock.
+#[derive(Debug, Default)]
+pub struct Lapse {
+    /// Failures since a connection was last served: nonzero is a lapse.
+    failures: u64,
+    /// Whether this lapse has been said, so that its end is said too.
+    said: bool,
+    /// Failures no line has counted yet, carried to the next line that does.
+    unsaid: u64,
+    /// When the last line was said.
+    last: Option<Instant>,
+}
+
+impl Lapse {
+    /// A connection that could not be taken or served: what the server could
+    /// not do, and the error that stopped it. The line to say, where this
+    /// failure is the one that says its lapse.
+    pub fn failed(&mut self, what: &str, why: &std::io::Error, now: Instant) -> Option<String> {
+        self.failures += 1;
+        if self.said {
+            return None;
+        }
+        if self.last.is_some_and(|at| now.saturating_duration_since(at) < QUIET) {
+            self.unsaid += 1;
+            return None;
+        }
+        self.said = true;
+        self.last = Some(now);
+        let earlier = match std::mem::take(&mut self.unsaid) {
+            0 => String::new(),
+            1 => ", after a failure that went unsaid".to_owned(),
+            n => format!(", after {n} failures that went unsaid"),
+        };
+        Some(format!(
+            "could not {what}: {why}{earlier}; trying again every {} ms, and saying no more \
+             until a connection is served",
+            BACK_OFF.as_millis()
+        ))
+    }
+
+    /// A connection served. The line to say, where it ends a lapse that was
+    /// said; a lapse that was not leaves its failures to the next line.
+    pub fn served(&mut self, now: Instant) -> Option<String> {
+        let failures = std::mem::take(&mut self.failures);
+        if !std::mem::take(&mut self.said) {
+            return None;
+        }
+        self.last = Some(now);
+        let tries = if failures == 1 { "try" } else { "tries" };
+        Some(format!("serving again, after {failures} failed {tries}"))
+    }
+}
+
+/// Serve the daemon's socket, a connection at a time through [`serve_one`],
+/// for the life of the process.
+///
+/// A CONNECTION IT CANNOT TAKE OR SERVE IS RIDDEN OUT, NOT DIED OF. What it
+/// meets is the process out of descriptors, which `accept` and the reader's
+/// duplicate each need one of. The duplicate was an `expect`, and under the
+/// release profile's `panic = "abort"` a client that connected while the
+/// process was a descriptor short ended the daemon, and the virtual camera
+/// with it; a failed `accept` went straight back to `accept`, which spun a
+/// core until a descriptor came free. Each is now handed to a [`Lapse`],
+/// which says it once, and the loop waits [`BACK_OFF`] before asking again --
+/// with the connection already closed, so that its descriptor is free first.
+pub fn serve(listener: &UnixListener, mut answer: impl FnMut(&str) -> String) {
+    let mut lapse = Lapse::default();
+    for incoming in listener.incoming() {
+        // The connection ends with its arm, before the wait below.
+        let failed = match incoming {
+            Ok(mut stream) => serve_one(&mut stream, &mut answer)
+                .err()
+                .map(|why| ("duplicate a connection to read it", why)),
+            Err(why) => Some(("accept a connection", why)),
+        };
+        let now = Instant::now();
+        let said = match &failed {
+            Some((what, why)) => lapse.failed(what, why, now),
+            None => lapse.served(now),
+        };
+        if let Some(line) = said {
+            // Written rather than eprintln!'d: eprintln! panics where stderr
+            // refuses the write, and a panic here is the abort this exists to
+            // prevent. And whole, in one write: stderr is unbuffered, and a
+            // writeln! writes each piece of its format apart -- three writes
+            // a line, under strace -- so a process that ends between two of
+            // them leaves half a line behind.
+            let text = format!("jayos-videod: control socket: {line}\n");
+            let _ = std::io::stderr().lock().write_all(text.as_bytes());
+        }
+        if failed.is_some() {
+            std::thread::sleep(BACK_OFF);
+        }
+    }
+}
+
 /// Read one line from a client and write back one reply.
 ///
 /// ONE COMMAND PER CONNECTION, answered and closed, which is the whole
@@ -355,20 +484,31 @@ const IDLE: Duration = Duration::from_secs(3);
 /// Served on the daemon's own thread rather than a thread apiece: the reply is
 /// computed from state already in memory and takes microseconds, so a thread
 /// per client would be a thread that exits before it was worth creating.
-pub fn serve_one(stream: &mut UnixStream, answer: impl FnOnce(&str) -> String) {
+///
+/// AN ERROR IS THE SERVER'S, NEVER THE CLIENT'S: it is returned only where the
+/// connection could not be duplicated for its reader, which takes a
+/// descriptor of its own, and the caller closes the connection unanswered and
+/// waits the shortage out ([`serve`]). A client's own failings -- a line that
+/// never comes, or one that is not text -- are not errors: its connection is
+/// closed unanswered, as it always was, and the server is no worse for it.
+pub fn serve_one(
+    stream: &mut UnixStream,
+    answer: impl FnOnce(&str) -> String,
+) -> std::io::Result<()> {
     let _ = stream.set_read_timeout(Some(IDLE));
     let _ = stream.set_write_timeout(Some(IDLE));
-    let mut reader = BufReader::new(stream.try_clone().expect("a socket can be cloned"));
+    let mut reader = BufReader::new(stream.try_clone()?);
     let mut line = String::new();
     // `take` bounds the read: without it a client that never sends a newline
     // makes this grow a String until the machine notices.
     let mut bounded = (&mut reader).take(MAX_LINE as u64);
     if bounded.read_line(&mut line).is_err() {
-        return;
+        return Ok(());
     }
     let reply = answer(line.trim());
     let _ = writeln!(stream, "{reply}");
     let _ = stream.flush();
+    Ok(())
 }
 
 // ── the client ───────────────────────────────────────────────────────────────
