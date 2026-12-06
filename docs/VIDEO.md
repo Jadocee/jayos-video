@@ -129,6 +129,19 @@ tries failed; a shortage that comes and goes says at most two lines a minute.
 The video loop waits on none of it (`control::serve`; `tests/serve.rs` runs
 it out of descriptors).
 
+**Nothing the daemon says can end it**, and a socket thread it cannot have is
+a failure to start, said as one, since the same day. Every line said from a
+thread the daemon keeps running -- the socket's lapses, and the segmentation
+model's pinning each time the background is turned on -- is one write to
+stderr whose refusal is ignored (`src/journal.rs`), where `eprintln!`
+panicked over a stderr that refused it, a journal stream or a terminal
+pipeline whose reader had gone. And as it starts, a thread for the socket
+that the system will not give it -- no descriptor for the thread's handle on
+the listener, or no room for the thread -- ends the daemon with the reason
+and an exit status, as any other failure to start does, where it was a panic
+(`control::serve_in_background`). What it prints as it starts and as it ends
+is JayOS's copied `support/` code's, and is unchanged.
+
 **The camera it reads** is the `cameraDevice` key of JayOS's `settings.json`,
 or the first node offering a format it decodes. A node whose every format is
 greyscale is passed over: on a laptop whose Windows Hello camera is the same
@@ -496,22 +509,22 @@ in a state directory and without them; `tests/shell/test-packaging.sh` and
 `tests/shell/test-release.sh`; and `tools/check.sh` over the tree.
 
 Run again on 2026-12-06, under Rust 1.100.1, with no camera, no kernel module
-and no model installed: `tools/check.sh`, exit 0, with 173 unit and
-integration tests with `segmentation` and as many without it, and
-`tests/shell/test-cli.sh` 32, `test-look.sh` 11,
-`test-packaging.sh` 79 and `test-release.sh` 59, the two model cases counted
-as not exercised; `cargo audit` over the lock's 122 crates, no advisory and
-no warning; `systemd-analyze verify --user` (systemd 255) over the unit, which
-is what found its start limit in the wrong section, and `systemd-analyze
-security --offline` scoring the unit 7.5 where it scored 9.6; `jayos-video
-probe-model` over both YuNet files, each its publisher's by sha256; and
-nineteen mutations, each restored byte for byte and each failing its test: a
-size past 4096, a side of zero, an odd width and a compressed format let
-through; a camera opened again at another size, and unreadable, taken; the
-temporary made through a link, a stale one not removed, and one at the
-default mode; the start limit put back under `[Service]`, a limit misspelled
-and `NoNewPrivileges=` dropped; the daemon given a `Command`, a TCP socket
-and an executable mapping; the lock not taken; and in the workflow, the
+and no model installed: `tools/check.sh`, exit 0, with 180 unit and
+integration tests with `segmentation` and 179 without it, the pinning case
+being one only `segmentation` has, and `tests/shell/test-cli.sh` 32,
+`test-look.sh` 11, `test-packaging.sh` 81 and `test-release.sh` 59, the two
+model cases counted as not exercised; `cargo audit` over the lock's 122
+crates, no advisory and no warning; `systemd-analyze verify --user` (systemd
+255) over the unit, which is what found its start limit in the wrong section,
+and `systemd-analyze security --offline` scoring the unit 7.5 where it scored
+9.6; `jayos-video probe-model` over both YuNet files, each its publisher's by
+sha256; and nineteen mutations, each restored byte for byte and each failing
+its test: a size past 4096, a side of zero, an odd width and a compressed
+format let through; a camera opened again at another size, and unreadable,
+taken; the temporary made through a link, a stale one not removed, and one at
+the default mode; the start limit put back under `[Service]`, a limit
+misspelled and `NoNewPrivileges=` dropped; the daemon given a `Command`, a TCP
+socket and an executable mapping; the lock not taken; and in the workflow, the
 check given a write token, the publish not waiting for it, and an action
 pinned by tag. Two more, each stand-in built to link libselinux as the
 runner's `env` did, failed `tests/shell/test-packaging.sh` as v1.0.0's run
@@ -534,9 +547,31 @@ failed in 8 of 120 runs; and its own end line was cut off once in 191 runs,
 after the first of the three writes strace shows a line took. The test has a
 program of its own now, and the line is one write.
 
+And for the two abort paths left after that, the same day. `tests/journal.rs`
+holds the line helper to one write, newline and all, and to no panic over a
+writer that refuses every write, over `/dev/full`, and over a pipe with no
+reader; and, in a process of its own whose stderr's reader the test has
+closed, to no panic where `eprintln!`, run there first, does panic, with the
+segmentation model's pinning run there through `Segmenter::load`, over a model
+built with a symbolic batch dimension. `tests/serve.rs` starts the socket's
+thread with no descriptor for its handle, and with an address space too small
+for its stack, each an error naming its cause, and where neither is short,
+serving. `tests/shell/test-packaging.sh` holds the daemon's code to no
+`expect` or `unwrap`, and to no print macro outside `support/`.
+`tests/journal.rs` and `tests/serve.rs` each passed fifty runs in a row. Of
+eleven mutations, each restored byte for byte, ten failed a test: the helper's
+write `expect`ed, written in pieces, put through `eprintln!`, and saying
+nothing; the pinning line and the socket's line each put back to `eprintln!`;
+the thread's handle `expect`ed; `thread::spawn` put back; no thread started;
+and `run()` `expect`ing the thread. The eleventh, `run()` discarding the
+thread's error with `let _`, failed none, since `run()` needs a camera to
+reach that line; a result left unused there instead is refused by the check's
+Clippy, as tried.
+
 Read, not run: a camera opened, a frame published on a loopback node, the
 daemon's socket under load, the daemon itself out of descriptors -- whose
-server `tests/serve.rs` runs, but which needs a camera to start -- the daemon
-under its unit's limits, Chromium listing the virtual camera, makepkg
-building either recipe, pacman installing the package and running its
-install file, and modprobe reading the drop-ins from `/usr/lib`.
+server `tests/serve.rs` runs, but which needs a camera to start -- and its
+exit when the socket's thread cannot be had, the daemon under its unit's
+limits, Chromium listing the virtual camera, makepkg building either recipe,
+pacman installing the package and running its install file, and modprobe
+reading the drop-ins from `/usr/lib`.
