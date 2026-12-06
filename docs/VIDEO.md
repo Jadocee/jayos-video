@@ -52,6 +52,20 @@ stops it; from a terminal:
 systemctl --user enable --now jayos-videod.service
 ```
 
+**The unit limits what the daemon may do**, since 2026-12-06, with the
+directives a user manager applies without a namespace, each a prctl or a
+seccomp filter: no new privileges, Unix sockets alone, no namespaces, no
+real-time policy, no setuid or setgid files, no personality change, no
+memory both writable and executable, native system calls only, and a umask
+of 0077. None touches the camera, the loopback device, the daemon's files or
+its socket, and `tests/shell/test-packaging.sh` holds each to the daemon's
+code: it starts no program, opens no socket but its own Unix one, and tract
+generates no code at run time. The namespaced ones -- `ProtectSystem=`,
+`PrivateTmp=` and the rest -- bring `PrivateUsers=` with them in a user unit,
+which would put the devices' owners out of reach, and are not taken. Its
+start limit is in `[Unit]` now, where systemd reads it; in `[Service]` the
+interval was ignored and the daemon restarted for good.
+
 A file of the same name in `/etc/modprobe.d/` or `/etc/modules-load.d/` masks
 the package's, as `/etc` does for any drop-in of an identical basename. JayOS
 wrote both files there itself before this package carried them, and removes
@@ -111,6 +125,15 @@ as the webcam. A camera named in `cameraDevice` is still honoured as named,
 and where the infrared camera is the only one, the daemon says so rather than
 publishing it (`src/choose.rs`, and `src/support/infrared.rs`, which is
 JayOS's own test copied, so the two answer one way).
+
+**What the camera agrees to is checked before anything is sized from it.**
+The width and height are the driver's answer, which a USB camera gives from
+its own descriptors, and every frame buffer is sized from them, so a side of
+zero or past 4096, an odd width or a compressed format is refused, at start,
+by the look, and when a lost camera is opened again (`capture::readable`).
+A camera opened again is taken only at the size the virtual camera was
+agreed at with its consumers; at another, it is closed and black published,
+with the reason in the status.
 
 ---
 
@@ -282,6 +305,16 @@ read and whether it is there:
 {"built_in": true, "model_present": true, "model_path": "/usr/share/jayos-video/models/selfie-segmentation.onnx", "running": false}
 ```
 
+**Both pins were checked against their publishers on 2026-12-06.**
+onnx-community's repository is still at the pinned commit, and opencv_zoo's
+`main` is the pinned commit; each file's sha256 is the one its publisher's
+Git LFS pointer gives. opencv_zoo's one newer YuNet file,
+`face_detection_yunet_2026may.onnx` (sha256 `ebafce4e…`), is the dynamic
+input sibling *Asking tract* below names: `probe-model` reaches `runnable`
+on it and not `ran`, since its height and width are symbolic, so it would
+need its input fixed in the code and the facing test measured again, and the
+pin stays on the 2023mar file.
+
 **Both are the published files, unmodified.** The segmentation model does not
 load as published: it declares a symbolic `batch_size` and 145 stale
 `value_info` entries, and tract refuses to unify the symbol with 1.
@@ -450,7 +483,30 @@ Run, in a container that is not Arch, with no camera and no kernel module:
 in a state directory and without them; `tests/shell/test-packaging.sh` and
 `tests/shell/test-release.sh`; and `tools/check.sh` over the tree.
 
+Run again on 2026-12-06, under Rust 1.100.1, with no camera, no kernel module
+and no model installed: `tools/check.sh`, exit 0, with 169 unit and
+integration tests with `segmentation` and as many without it, and
+`tests/shell/test-cli.sh` 32, `test-look.sh` 11,
+`test-packaging.sh` 79 and `test-release.sh` 59, the two model cases counted
+as not exercised; `cargo audit` over the lock's 122 crates, no advisory and
+no warning; `systemd-analyze verify --user` (systemd 255) over the unit, which
+is what found its start limit in the wrong section, and `systemd-analyze
+security --offline` scoring the unit 7.5 where it scored 9.6; `jayos-video
+probe-model` over both YuNet files, each its publisher's by sha256; and
+nineteen mutations, each restored byte for byte and each failing its test: a
+size past 4096, a side of zero, an odd width and a compressed format let
+through; a camera opened again at another size, and unreadable, taken; the
+temporary made through a link, a stale one not removed, and one at the
+default mode; the start limit put back under `[Service]`, a limit misspelled
+and `NoNewPrivileges=` dropped; the daemon given a `Command`, a TCP socket
+and an executable mapping; the lock not taken; and in the workflow, the
+check given a write token, the publish not waiting for it, and an action
+pinned by tag. Two more, each stand-in built to link libselinux as the
+runner's `env` did, failed `tests/shell/test-packaging.sh` as v1.0.0's run
+failed.
+
 Read, not run: a camera opened, a frame published on a loopback node, the
-daemon's socket under load, Chromium listing the virtual camera, makepkg
-building either recipe, pacman installing the package and running its install
-file, and modprobe reading the drop-ins from `/usr/lib`.
+daemon's socket under load, the daemon under its unit's limits, Chromium
+listing the virtual camera, makepkg building either recipe, pacman installing
+the package and running its install file, and modprobe reading the drop-ins
+from `/usr/lib`.
