@@ -175,8 +175,26 @@ check "a verb steps.sh does not have: refused" 1 "$ST"
 # ── the gates check puts in front of a package ───────────────────────────────
 echo
 echo "steps.sh check"
+# THE STAND-IN BINARIES ARE BUILT HERE, by the C compiler cargo links with, so
+# each links libc alone on any machine and the NEEDED gate reads it as it
+# reads a real build. They were the machine's own env(1) and true(1), and on
+# Ubuntu 26.04's runner env is uutils' multicall binary, which links
+# libselinux and libsystemd: the gate refused it, and v1.0.0's release with
+# it. ENV_BIN runs its first argument, so `jayos-video segment` runs the
+# `segment` below, which answers as a build with the engine does; TRUE_BIN
+# does nothing, as a build without the engine says nothing.
+ENV_BIN="$WORK/standin-env"
+TRUE_BIN="$WORK/standin-true"
+standins() {
+    printf '#include <unistd.h>\nint main(int argc, char **argv) {\n    if (argc > 1) {\n        execvp(argv[1], argv + 1);\n        return 127;\n    }\n    return 0;\n}\n' \
+        > "$ENV_BIN.c"
+    printf 'int main(void) { return 0; }\n' > "$TRUE_BIN.c"
+    command -v cc >/dev/null 2>&1 && cc -o "$ENV_BIN" "$ENV_BIN.c" && cc -o "$TRUE_BIN" "$TRUE_BIN.c"
+}
 if ! command -v readelf >/dev/null 2>&1; then
     skip "check's gates not exercised: readelf (binutils) is not installed"
+elif ! standins; then
+    skip "check's gates not exercised: no C compiler here built the stand-in binaries"
 else
     # A cargo that answers 0 and writes down what it was asked, and two suites
     # that answer as a file says: the gates are steps.sh's, and what cargo or
@@ -187,10 +205,6 @@ else
     # ld.mold, for steps.sh to find as the recipes' makedepends put it there;
     # nothing runs it, since the cargo links nothing.
     printf '#!/bin/sh\nexit 0\n' > "$WORK/bin/ld.mold"
-    # THE STAND-IN jayos-video IS env(1): an ELF that links libc alone, so the
-    # NEEDED gate reads it as it reads the real one, and that runs its first
-    # argument -- so `jayos-video segment` runs the `segment` below, which
-    # answers as a build with the engine does.
     printf '#!/bin/sh\necho '"'"'{"built_in": true, "model_present": false}'"'"'\n' > "$WORK/bin/segment"
     chmod +x "$WORK/bin/cargo" "$WORK/bin/ld.mold" "$WORK/bin/segment"
     for s in test-cli.sh test-look.sh; do
@@ -198,7 +212,6 @@ else
             "$s" "$WORK/suite.bin" "$WORK/suite.status" > "$TREE/tests/shell/$s"
     done
     touch "$TREE/Cargo.lock"
-    ENV_BIN=$(command -v env)
     stepcheck() { (PATH="$WORK/bin:$PATH" bash "$TREE/packaging/steps.sh" check 2>&1); }
 
     rm -f "$TREE"/target/release/jayos-*
@@ -207,7 +220,7 @@ else
     says "saying so" "build first" "$OUT"
 
     cp "$ENV_BIN" "$TREE/target/release/jayos-video"
-    cp /bin/true "$TREE/target/release/jayos-videod"
+    cp "$TRUE_BIN" "$TREE/target/release/jayos-videod"
     : > "$WORK/cargo.calls"; : > "$WORK/suite.bin"
     OUT=$(stepcheck); ST=$?
     check "binaries that link libc alone, with the engine, tests and suites passing: exit 0" 0 "$ST"
@@ -219,7 +232,7 @@ else
 
     # A release jayos-video that says it was built without the engine: a
     # package that would install the models and never read them.
-    cp /bin/true "$TREE/target/release/jayos-video"
+    cp "$TRUE_BIN" "$TREE/target/release/jayos-video"
     : > "$WORK/cargo.calls"
     OUT=$(stepcheck); ST=$?
     check "a build without segmentation: refused before the tests" "1|" "$ST|$(cat "$WORK/cargo.calls")"
@@ -242,7 +255,7 @@ else
         OUT=$(stepcheck); ST=$?
         check "a binary that links a library depends= does not install: refused" 1 "$ST"
         says "naming the library" "links what depends= does not install" "$OUT"
-        cp /bin/true "$TREE/target/release/jayos-videod"
+        cp "$TRUE_BIN" "$TREE/target/release/jayos-videod"
     else
         skip "the NEEDED refusal not exercised: no program here links a library outside glibc and gcc-libs"
     fi
