@@ -232,13 +232,17 @@ mod backend {
         }
     }
 
+    /// Said on the segmentation thread, which the daemon starts each time
+    /// the background is turned on, so through `journal`, which cannot panic
+    /// whatever stderr answers: `eprintln!` here was an abort of the daemon
+    /// over a stderr that refused the line.
     fn log_pinned(counts: &crate::onnx::Pinned) {
         if counts.dims > 0 || counts.value_info > 0 {
-            eprintln!(
+            crate::journal::say(format_args!(
                 "jayos-videod: pinned {} symbolic dimension(s) and dropped {} value_info \
                  entries to load the model",
                 counts.dims, counts.value_info
-            );
+            ));
         }
     }
 

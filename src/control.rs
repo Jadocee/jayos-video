@@ -460,14 +460,9 @@ pub fn serve(listener: &UnixListener, mut answer: impl FnMut(&str) -> String) {
             None => lapse.served(now),
         };
         if let Some(line) = said {
-            // Written rather than eprintln!'d: eprintln! panics where stderr
-            // refuses the write, and a panic here is the abort this exists to
-            // prevent. And whole, in one write: stderr is unbuffered, and a
-            // writeln! writes each piece of its format apart -- three writes
-            // a line, under strace -- so a process that ends between two of
-            // them leaves half a line behind.
-            let text = format!("jayos-videod: control socket: {line}\n");
-            let _ = std::io::stderr().lock().write_all(text.as_bytes());
+            // Through `journal`, whose line is one write and no panic, where
+            // a panic here would be the abort this exists to prevent.
+            crate::journal::say(format_args!("jayos-videod: control socket: {line}"));
         }
         if failed.is_some() {
             std::thread::sleep(BACK_OFF);

@@ -412,6 +412,16 @@ forbids "RestrictRealtime: no real-time policy" 'sched_setscheduler|SCHED_FIFO|S
 forbids "RestrictSUIDSGID: no setuid or setgid mode" 'S_ISUID|S_ISGID|0o[1-7][0-7]{3}\b'
 forbids "LockPersonality: no personality call" 'personality'
 forbids "MemoryDenyWriteExecute: nothing mapped executable" 'PROT_EXEC|mprotect'
+# And what the release profile's panic = "abort" makes of a panic: the
+# daemon's end, and the virtual camera's. eprintln! panics where stderr
+# refuses the line, so no print macro outside support/, JayOS's copies, which
+# print only as the daemon starts and ends: every line said from a thread the
+# daemon keeps running goes through journal, which cannot.
+check "no print macro outside support/: its threads' lines go through journal" "" \
+    "$(for f in "${DAEMON_SRC[@]}"; do
+        [[ "$f" == "$ROOT/src/support/"* ]] && continue
+        awk '/^#\[cfg\(test\)\]/ { exit } /^[[:space:]]*\/\// { next } { print FILENAME ":" FNR ": " $0 }' "$f"
+    done | grep -E '\b(e?print(ln)?)!' | sed "s|^$ROOT/||" | head -3)"
 check "and no code generator among the crates it links" "" \
     "$(grep -oE '^name = "(cranelift[a-z_-]*|dynasm[a-z_-]*|wasmtime[a-z_-]*|llvm[a-z_-]*|inkwell)"' "$ROOT/Cargo.lock" || true)"
 # systemd's own reading of the file, where systemd-analyze is installed: a key
