@@ -5,14 +5,15 @@ description = "Webcam capture, pixel effects, and a virtual camera to publish th
 # packaging/arch/PKGBUILD's pkgver to each other.
 version = "1.0.0"
 edition = "2021"
-# The highest floor any dependency declares, which is what sets it: parking_lot
-# 0.13's 1.95 (with parking_lot_core 0.10 and lock_api 0.5), reached through
-# tract's ONNX loader, then tract-onnx 0.23's 1.91. "3" below is the
-# MSRV-aware resolver, which picks the newest version of each dependency whose
-# floor is not above this one, so a dependency whose next release raises its
-# floor cannot break the build `--locked` promises. Arch's rust and the rustup
-# toolchain JayOS's bootstrap selects are both above it.
-rust-version = "1.95"
+# Rust's newest stable release, as JayOS's workspace floor is: Arch's rust and
+# the rustup toolchain JayOS's bootstrap selects are both at it. "3" below is
+# the MSRV-aware resolver, which picks the newest version of each dependency
+# whose floor is not above this one, so a dependency whose next release raises
+# its floor cannot break the build `--locked` promises. The highest floor a
+# dependency declares is parking_lot 0.13's 1.95 (with parking_lot_core 0.10
+# and lock_api 0.5), reached through tract's ONNX loader, which was this floor
+# before every floor moved to its latest.
+rust-version = "1.100"
 license = "MIT"
 repository = "https://github.com/Jadocee/jayos-video"
 resolver = "3"
