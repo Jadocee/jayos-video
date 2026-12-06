@@ -117,6 +117,18 @@ it -- a second writer means a lost update every time a slider moves while the
 daemon is saving. `contract/runtime.txt` lists every file the two programs
 write and read; the paths are JayOS's, since its shell reads them.
 
+**A connection the daemon cannot take is waited out**, since 2026-12-06.
+Each connection to its socket needs a descriptor, and the line's reader a
+second. A daemon with one descriptor left ended at the next client, since the
+release build aborts on a panic, and the virtual camera went with it; and
+with none left, a failed accept was tried again at once, which spun a core
+for as long as the shortage lasted. Now the socket's thread says the first failure in the
+journal, with its cause, tries again every tenth of a second, and says
+nothing more until a connection is served, when it says so with how many
+tries failed; a shortage that comes and goes says at most two lines a minute.
+The video loop waits on none of it (`control::serve`; `tests/serve.rs` runs
+it out of descriptors).
+
 **The camera it reads** is the `cameraDevice` key of JayOS's `settings.json`,
 or the first node offering a format it decodes. A node whose every format is
 greyscale is passed over: on a laptop whose Windows Hello camera is the same
@@ -484,7 +496,7 @@ in a state directory and without them; `tests/shell/test-packaging.sh` and
 `tests/shell/test-release.sh`; and `tools/check.sh` over the tree.
 
 Run again on 2026-12-06, under Rust 1.100.1, with no camera, no kernel module
-and no model installed: `tools/check.sh`, exit 0, with 169 unit and
+and no model installed: `tools/check.sh`, exit 0, with 173 unit and
 integration tests with `segmentation` and as many without it, and
 `tests/shell/test-cli.sh` 32, `test-look.sh` 11,
 `test-packaging.sh` 79 and `test-release.sh` 59, the two model cases counted
@@ -505,8 +517,26 @@ pinned by tag. Two more, each stand-in built to link libselinux as the
 runner's `env` did, failed `tests/shell/test-packaging.sh` as v1.0.0's run
 failed.
 
+And for the socket's server, the same day: `tests/serve.rs`, which runs
+`control::serve` in a process of its own with its descriptor table filled --
+the shortage said once, with its cause, before any client came; a second of
+it costing the server less CPU than the quarter of a second the test allows,
+859 µs when measured once by hand; a waiting client closed unanswered when
+one descriptor came free; and an answer, and the lapse's end said, once all
+had -- passed a hundred runs in a row, as `tests/control.rs` did. Seven
+mutations, each restored byte for byte, each failed a test: the duplicate's
+`expect` put back; the back-off removed; a failed accept skipped, as it was;
+the guard that says a lapse once removed; the quiet removed; the failures of
+a lapse inside the quiet not carried; and an end line given to a lapse that
+was never said. Run first inside `tests/control.rs`, the test's server
+process held a copy of another test's lock as it started, and that test
+failed in 8 of 120 runs; and its own end line was cut off once in 191 runs,
+after the first of the three writes strace shows a line took. The test has a
+program of its own now, and the line is one write.
+
 Read, not run: a camera opened, a frame published on a loopback node, the
-daemon's socket under load, the daemon under its unit's limits, Chromium
-listing the virtual camera, makepkg building either recipe, pacman installing
-the package and running its install file, and modprobe reading the drop-ins
-from `/usr/lib`.
+daemon's socket under load, the daemon itself out of descriptors -- whose
+server `tests/serve.rs` runs, but which needs a camera to start -- the daemon
+under its unit's limits, Chromium listing the virtual camera, makepkg
+building either recipe, pacman installing the package and running its
+install file, and modprobe reading the drop-ins from `/usr/lib`.
