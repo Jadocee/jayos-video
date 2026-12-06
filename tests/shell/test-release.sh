@@ -96,15 +96,39 @@ else
 fi
 WF="$ROOT/.github/workflows/release.yml"
 check "the workflow runs on a v* tag alone" "1" "$(grep -cE '^[[:space:]]+tags: \["v\*"\]$' "$WF")"
-check "and verifies it, runs the check, writes the notes and publishes, in that order" \
-    "verify|tools/check.sh|notes|publish" \
+check "and verifies it, runs the check, verifies it again, writes the notes and publishes, in that order" \
+    "verify|tools/check.sh|verify|notes|publish" \
     "$(grep -oE 'publish-release\.sh (verify|notes|publish)|tools/check\.sh' "$WF" | sed 's/^publish-release\.sh //' | paste -sd'|' -)"
+# Each job as "name contents check publish needs", comments left out: the
+# check, which runs every dependency's build code, under a token that can
+# only read, and the publish, the one job that can write, after it.
+jobs_in() {
+    grep -vE '^[[:space:]]*#' "$WF" | awk '
+        /^jobs:/ { injobs = 1; next }
+        injobs && /^  [A-Za-z0-9_-]+:[[:space:]]*$/ { job = $1; sub(/:$/, "", job); order[++n] = job; next }
+        job != "" && /contents: (read|write)/ { contents[job] = contents[job] $2 }
+        job != "" && /tools\/check\.sh/ { checks[job] = "check" }
+        job != "" && /publish-release\.sh publish/ { publishes[job] = "publish" }
+        job != "" && /^    needs:/ { needs[job] = $2 }
+        END {
+            for (i = 1; i <= n; i++) {
+                j = order[i]
+                printf "%s %s %s %s %s\n", j, contents[j], (j in checks ? "check" : "-"),
+                    (j in publishes ? "publish" : "-"), (j in needs ? needs[j] : "-")
+            }
+        }'
+}
+check "the check runs under a token that reads, and only the publish, after it, can write" \
+    "check read check - -|publish write - publish check" "$(jobs_in | paste -sd'|' -)"
 # Comments left out, so that a comment naming the command cannot stand in for
 # the step.
 check "and installs mold, the linker the recipe builds with, before the check" "mold|tools/check.sh" \
     "$(grep -vE '^[[:space:]]*#' "$WF" | grep -oE 'apt-get install -y --no-install-recommends mold$|tools/check\.sh$' | sed 's/.* //' | paste -sd'|' -)"
-check "with the checkout pinned by commit, and every branch fetched" "1|1" \
-    "$(grep -cE 'uses: actions/checkout@[0-9a-f]{40} ' "$WF")|$(grep -cE '^[[:space:]]+fetch-depth: 0$' "$WF")"
+# Each job checks the tag out for itself: two actions, both pinned by a whole
+# commit, both fetching every branch.
+check "with every action pinned by commit, and every branch fetched in each job" "2|2|2" \
+    "$(grep -vE '^[[:space:]]*#' "$WF" | grep -cE '^[[:space:]]+(- )?uses: ')|$(grep -vE '^[[:space:]]*#' "$WF" \
+        | grep -cE '^[[:space:]]+(- )?uses: [^@ ]+@[0-9a-f]{40}( |$)')|$(grep -cE '^[[:space:]]+fetch-depth: 0$' "$WF")"
 check "and no secret but the job's own token" "" \
     "$(grep -oE 'secrets\.[A-Za-z_]+' "$WF" | grep -v '^secrets\.GITHUB_TOKEN$' || true)"
 
