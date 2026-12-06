@@ -374,6 +374,61 @@ check "a modprobe that fails: said, never a failed install" "0|modinfo v4l2loopb
 says "naming where to look" "dkms status" "$OUT"
 rm -f "$WORK/modprobe.status"
 
+# ── the user unit ────────────────────────────────────────────────────────────
+echo
+echo "share/systemd/user/jayos-videod.service"
+UNIT="$ROOT/share/systemd/user/jayos-videod.service"
+# Each key as "[Section] Key=value", comment lines left out.
+unit_keys() { awk '/^[[:space:]]*[#;]/ { next } /^\[/ { s = $0; next } /=/ { print s " " $0 }' "$UNIT"; }
+check "the start limit's two keys in [Unit], where systemd reads both" \
+    "[Unit] StartLimitBurst=5|[Unit] StartLimitIntervalSec=120" \
+    "$(unit_keys | grep -F ' StartLimit' | paste -sd'|' -)"
+check "the daemon's limits, each in [Service]" \
+    "NoNewPrivileges=yes|RestrictAddressFamilies=AF_UNIX|RestrictNamespaces=yes|RestrictRealtime=yes|RestrictSUIDSGID=yes|LockPersonality=yes|MemoryDenyWriteExecute=yes|SystemCallArchitectures=native|UMask=0077" \
+    "$(unit_keys | grep -E '^\[Service\] (NoNewPrivileges|Restrict[A-Za-z]+|LockPersonality|MemoryDenyWriteExecute|SystemCallArchitectures|UMask)=' \
+        | sed 's/^\[Service\] //' | paste -sd'|' -)"
+# What each limit forbids, sought in the code the unit runs: every source
+# file but the client's, which the unit never starts, up to its tests, with
+# comment lines left out, so a comment naming a call cannot stand in for it.
+mapfile -t DAEMON_SRC < <(find "$ROOT/src" -name '*.rs' ! -path "$ROOT/src/bin/jayos-video.rs" | sort)
+daemon_code() {
+    local f
+    for f in "${DAEMON_SRC[@]}"; do
+        awk '/^#\[cfg\(test\)\]/ { exit } /^[[:space:]]*\/\// { next } { print }' "$f"
+    done
+}
+CODE=$(daemon_code)
+forbids() { # forbids <what> <pattern the code must not hold>
+    local found
+    found=$(grep -nE -- "$2" <<<"$CODE" | head -3)
+    if [[ -z "$found" ]]; then pass "$1"; else bad "$1"; printf '         | %s\n' "$found"; fi
+}
+check "the code read for it is the daemon's: its own file and the library's" "1|0" \
+    "$(printf '%s\n' "${DAEMON_SRC[@]}" | grep -c '/src/bin/jayos-videod\.rs$')|$(printf '%s\n' "${DAEMON_SRC[@]}" | grep -c '/src/bin/jayos-video\.rs$')"
+forbids "NoNewPrivileges: it starts no other program" 'Command::new|process::Command|libc::exec|posix_spawn'
+forbids "RestrictAddressFamilies=AF_UNIX: no socket but a Unix one" 'TcpStream|TcpListener|UdpSocket|libc::socket\(|AF_INET|AF_NETLINK|AF_PACKET'
+forbids "RestrictNamespaces: it makes none" 'unshare|setns|CLONE_NEW'
+forbids "RestrictRealtime: no real-time policy" 'sched_setscheduler|SCHED_FIFO|SCHED_RR|SCHED_DEADLINE'
+forbids "RestrictSUIDSGID: no setuid or setgid mode" 'S_ISUID|S_ISGID|0o[1-7][0-7]{3}\b'
+forbids "LockPersonality: no personality call" 'personality'
+forbids "MemoryDenyWriteExecute: nothing mapped executable" 'PROT_EXEC|mprotect'
+check "and no code generator among the crates it links" "" \
+    "$(grep -oE '^name = "(cranelift[a-z_-]*|dynasm[a-z_-]*|wasmtime[a-z_-]*|llvm[a-z_-]*|inkwell)"' "$ROOT/Cargo.lock" || true)"
+# systemd's own reading of the file, where systemd-analyze is installed: a key
+# it does not know, or one in a section that does not take it, is a line
+# naming the file. ExecStart is pointed at a program that exists, which verify
+# asks for, and the user manager is given a runtime directory of its own.
+if ! command -v systemd-analyze >/dev/null 2>&1; then
+    skip "systemd's reading of the unit not exercised: systemd-analyze is not installed"
+else
+    mkdir -p "$WORK/unit" "$WORK/unit-run"
+    chmod 700 "$WORK/unit-run"
+    sed "s|^ExecStart=.*|ExecStart=$(command -v true)|" "$UNIT" > "$WORK/unit/jayos-videod.service"
+    OUT=$(cd "$WORK/unit" && XDG_RUNTIME_DIR="$WORK/unit-run" systemd-analyze verify --user ./jayos-videod.service 2>&1)
+    check "systemd-analyze verify: no key it does not know, nor one out of its section" "" \
+        "$(grep -F 'jayos-videod.service:' <<<"$OUT" || true)"
+fi
+
 # ── the crate is linked with mold ────────────────────────────────────────────
 echo
 echo ".cargo/config.toml and tools/check.sh: mold links the crate"

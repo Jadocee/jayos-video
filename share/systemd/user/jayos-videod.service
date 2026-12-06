@@ -11,6 +11,14 @@ Documentation=https://github.com/Jadocee/jayos-video/blob/main/docs/VIDEO.md
 # somebody turns the effects on (JayOS's Camera page enables it).
 After=graphical-session.target
 PartOf=graphical-session.target
+# Five failed starts within two minutes and it stops trying. A daemon that
+# cannot find a loopback device will never find one without a person doing
+# something, and a restart loop in the journal is how that person fails to
+# notice. Both keys here, in [Unit]: under [Service] systemd took the burst
+# and ignored the interval, so its default ten seconds held, which five
+# restarts five seconds apart never fill.
+StartLimitBurst=5
+StartLimitIntervalSec=120
 
 [Service]
 Type=simple
@@ -21,17 +29,40 @@ ExecStart=/usr/bin/jayos-videod
 # publishing a black frame -- so a restart here means something structural.
 Restart=on-failure
 RestartSec=5s
-# Five in a row and it stops trying. A daemon that cannot find a loopback
-# device will never find one without a person doing something, and a restart
-# loop in the journal is how that person fails to notice.
-StartLimitBurst=5
-StartLimitIntervalSec=120
 
 # The pipeline is a soft real-time loop with a 33ms budget per frame. Nice -5
 # rather than a real-time policy: missing a frame is a dropped frame, not a
 # fault, and an RT thread that spins on a wedged device is a machine that stops
 # responding.
 Nice=-5
+
+# WHAT THE DAEMON MAY NOT DO. A user manager applies each of these without
+# privileges, as a prctl or a seccomp filter with NoNewPrivileges implied, and
+# none asks for a namespace, which in a user unit brings PrivateUsers= with it
+# and would put the owners of the camera and the loopback device out of
+# reach. None touches /dev, the files the daemon keeps or its socket.
+# tests/shell/test-packaging.sh holds each to the code that makes it safe.
+#
+# It starts no other program, so nothing can gain a privilege through it.
+NoNewPrivileges=yes
+# Its one socket is its control socket, a Unix one.
+RestrictAddressFamilies=AF_UNIX
+# It makes no namespace,
+RestrictNamespaces=yes
+# asks for no real-time policy, which Nice= above stands in for,
+RestrictRealtime=yes
+# makes no file setuid or setgid,
+RestrictSUIDSGID=yes
+# and changes no personality.
+LockPersonality=yes
+# Nothing is mapped writable and executable: tract's kernels are compiled in,
+# and no code is generated at run time.
+MemoryDenyWriteExecute=yes
+# Only the calls of the architecture it was built for.
+SystemCallArchitectures=native
+# Its effects, its status and its lock are the person's alone, as the
+# directories they sit in already are.
+UMask=0077
 
 [Install]
 WantedBy=graphical-session.target
