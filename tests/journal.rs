@@ -9,6 +9,13 @@
 //! stderr is the harness's; `eprintln!` is run there too, as the case that
 //! shows the pipe really is one a print panics over.
 
+// The directory the pinning case writes its model in, removed whether the
+// case passes or fails; only that case, which needs segmentation, uses it.
+#[cfg(feature = "segmentation")]
+mod common;
+
+#[cfg(feature = "segmentation")]
+use common::SocketDir;
 use jayos_video::journal::{say, say_to};
 use std::fs;
 use std::io::{self, BufRead, BufReader, ErrorKind, Read, Write};
@@ -232,9 +239,8 @@ fn pinning_a_model_survives_a_stderr_that_refuses_the_line() {
         return be_the_child(&what);
     }
     let test = "pinning_a_model_survives_a_stderr_that_refuses_the_line";
-    let dir = std::env::temp_dir().join(format!("qs-video-journal-{}", std::process::id()));
-    fs::create_dir_all(&dir).expect("a working directory");
-    let model = dir.join("pin-me.onnx");
+    let scratch = SocketDir::new("journal");
+    let model = scratch.path().join("pin-me.onnx");
     fs::write(&model, model_with_a_symbolic_batch()).expect("the model");
     let what = format!("pin:{}", model.display());
 
@@ -252,5 +258,4 @@ fn pinning_a_model_survives_a_stderr_that_refuses_the_line() {
     let refused = child(test, &what, true);
     assert!(refused.status.success(), "the pinning line ended its process: {:?}", refused.status);
     assert_eq!(refused.told, kept.told);
-    let _ = fs::remove_dir_all(&dir);
 }
