@@ -40,7 +40,12 @@ pub fn write_atomic(path: impl AsRef<Path>, contents: &[u8]) -> io::Result<()> {
     ));
 
     let result = (|| {
-        let mut file = fs::File::create(&tmp)?;
+        // A name left at the temporary's -- a writer that died between the
+        // create and the rename, or a link somebody else made, where another
+        // account can write in the directory -- is removed, and the create
+        // takes only a name that is free.
+        let _ = fs::remove_file(&tmp);
+        let mut file = create_temporary(&tmp)?;
         file.write_all(contents)?;
         // Flushed to disk before the rename. Without it the rename can be
         // recorded while the contents are still in the page cache, and a power
@@ -54,6 +59,17 @@ pub fn write_atomic(path: impl AsRef<Path>, contents: &[u8]) -> io::Result<()> {
         let _ = fs::remove_file(&tmp);
     }
     result
+}
+
+/// A temporary made new, readable and writable by its owner alone.
+///
+/// O_EXCL, which `create_new` asks for, refuses a name that already exists,
+/// a link among them wherever it points, where `File::create` followed a link
+/// and truncated and wrote whatever it named. 0600, because the rename hands
+/// the temporary's mode to the file it replaces.
+fn create_temporary(tmp: &Path) -> io::Result<fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(tmp)
 }
 
 /// Write a value as pretty-printed JSON, atomically.
@@ -145,6 +161,34 @@ mod tests {
             .collect();
         assert!(leftovers.is_empty(), "temporary files left: {leftovers:?}");
         fs::remove_file(&p).ok();
+    }
+
+    #[test]
+    fn a_link_at_the_temporarys_name_is_refused_not_followed() {
+        let dir = tmpdir("a_link_at_the_temporarys_name_is_refused_not_followed");
+        let victim = dir.join("victim");
+        fs::write(&victim, b"precious").unwrap();
+        let tmp = dir.join("planted.tmp");
+        std::os::unix::fs::symlink(&victim, &tmp).unwrap();
+        let err = create_temporary(&tmp).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read(&victim).unwrap(), b"precious");
+    }
+
+    #[test]
+    fn a_write_over_a_planted_link_leaves_its_target_alone_and_is_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tmpdir("a_write_over_a_planted_link_leaves_its_target_alone");
+        let victim = dir.join("victim");
+        fs::write(&victim, b"precious").unwrap();
+        let p = dir.join("status");
+        let tmp = dir.join(format!(".status.{}.tmp", std::process::id()));
+        std::os::unix::fs::symlink(&victim, &tmp).unwrap();
+        write_atomic(&p, b"new").unwrap();
+        assert_eq!(fs::read(&victim).unwrap(), b"precious");
+        assert_eq!(fs::read(&p).unwrap(), b"new");
+        assert_eq!(fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o600);
+        assert!(fs::symlink_metadata(&tmp).is_err(), "no temporary is left behind");
     }
 
     #[test]
