@@ -84,12 +84,12 @@ pub fn lock_path() -> PathBuf {
 /// and the check is atomic with every operation that follows, not just with
 /// the chmod.
 ///
-/// `paths::run_dir` falls back to `/tmp/quickshell/<widget>` when
-/// `XDG_RUNTIME_DIR` is unset, which -- unlike the Sony daemon's fallback --
-/// carries no uid, so on a shared machine the name is reachable by anyone.
-/// That is JayOS's `jayos-core` to fix, whose copy `support::paths` is, and
-/// is not fixed here, so the two keep one answer; what IS fixed is that this
-/// function refuses such a directory instead of chmodding it.
+/// Where `XDG_RUNTIME_DIR` is unset, `paths::run_dir` falls back to logind's
+/// `/run/user/<uid>` where that is this user's, else to a 0700 directory under
+/// the home, and never to `/tmp`, where anyone can make a name first. An
+/// `XDG_RUNTIME_DIR` pointed at a shared place is taken as it is, though, so
+/// this function still refuses a directory that is not this user's rather
+/// than chmodding it.
 pub fn ensure_private_dir(path: &std::path::Path) -> std::io::Result<fs::File> {
     fs::DirBuilder::new().recursive(true).mode(0o700).create(path)?;
 
