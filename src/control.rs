@@ -239,11 +239,11 @@ impl Bound {
         }
         let lock = unsafe { fs::File::from_raw_fd(lock_fd) };
 
-        // LOCK_NB: a daemon that waited would sit in the background forever
-        // behind a running one, which is worse than saying so.
-        // SAFETY: flock's only precondition is a valid descriptor.
-        let rc = unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
-        if rc != 0 {
+        // Without waiting: a daemon that waited would sit in the background
+        // forever behind a running one, which is worse than saying so.
+        // try_lock is flock(LOCK_EX|LOCK_NB), which needed an unsafe call of
+        // libc's before std had it.
+        if lock.try_lock().is_err() {
             return Err(std::io::Error::new(
                 ErrorKind::AddrInUse,
                 "another jayos-videod already holds the lock",

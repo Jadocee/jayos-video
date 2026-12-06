@@ -239,3 +239,24 @@ fn only_the_socket_the_bind_made_is_unlinked_at_exit() {
     drop(bound);
     assert!(fs::symlink_metadata(&sock).is_err(), "the daemon's own socket outlived it");
 }
+
+#[test]
+fn a_second_daemon_is_refused_while_the_first_holds_the_lock() {
+    // The lock is the whole of what keeps two daemons from one socket: a
+    // second that took it would clear the first's socket as debris and bind
+    // its own. Once the first has gone the lock is free, however it went.
+    let scratch = SocketDir::new("second");
+    let run = scratch.path().join("run");
+
+    let first = jayos_video::control::Bound::take_in(&run).expect("the first binds");
+    let second = jayos_video::control::Bound::take_in(&run);
+    assert_eq!(
+        second.err().map(|e| e.kind()),
+        Some(std::io::ErrorKind::AddrInUse),
+        "a second daemon took the lock the first holds"
+    );
+    assert!(run.join("daemon.sock").exists(), "the refused one cleared the first's socket");
+    drop(first);
+    let third = jayos_video::control::Bound::take_in(&run);
+    assert!(third.is_ok(), "the lock stayed taken after its holder went: {:?}", third.err());
+}
