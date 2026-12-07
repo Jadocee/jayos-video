@@ -3,7 +3,7 @@ name = "jayos-video"
 description = "Webcam capture, pixel effects, and a virtual camera to publish them on"
 # VERSION, written out; tests/shell/test-packaging.sh holds this, VERSION and
 # packaging/arch/PKGBUILD's pkgver to each other.
-version = "1.0.0"
+version = "1.0.1"
 edition = "2021"
 # Rust's newest stable release, as JayOS's workspace floor is: Arch's rust and
 # the rustup toolchain JayOS's bootstrap selects are both at it. "3" below is
