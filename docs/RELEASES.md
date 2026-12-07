@@ -103,6 +103,8 @@ and the workflow's two jobs, each held to its permission, with every action
 pinned by commit.
 
 On GitHub's runners the workflow, as one job, verified v1.0.0 and failed its
-check, as above. Read, not run: makepkg, which this container does not have,
+check, as above, so nothing was published. A workflow runs from the file at
+its tag, and v1.0.0's is not run again: `1.0.1` follows it, with the two jobs
+and the fixes made since. Read, not run: makepkg, which this container does not have,
 so neither recipe has run under it; pacman installing what it makes; the
 workflow as two jobs; and `gh release create` against GitHub.

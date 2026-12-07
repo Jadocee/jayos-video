@@ -30,7 +30,7 @@
 # that edits itself in a checkout is a recipe whose diff nobody can read.
 
 pkgname=jayos-video
-pkgver=1.0.0
+pkgver=1.0.1
 pkgrel=1
 pkgdesc="Camera effects for the JayOS shell: a daemon that reads the webcam, applies effects and background blur, and publishes a virtual camera"
 arch=('x86_64' 'aarch64')
