@@ -47,6 +47,16 @@ signs it -- on `main`, and that `VERSION` at the tag is its version;
 commits since the release before it, counting only tags that verify as
 releases; and `publish` makes the GitHub release with them.
 
+It does that in two jobs, since 2026-12-06. The first verifies the tag and
+runs the check under a token that can only read: the check runs cargo's build
+scripts and every dependency's code, tract among them, and a hosted runner's
+passwordless sudo reaches the job's token in the runner's memory whether or
+not a step was handed it. The second, the only job whose token can write,
+starts once the first has passed, checks the tag out afresh, verifies it
+again, writes the notes and publishes, running nothing but this repository's
+scripts and `gh`. `tests/shell/test-release.sh` holds each job to its
+permission.
+
 Ubuntu's runner has no mold, the linker the recipe builds with, so the
 workflow installs it from Ubuntu's archive before the check. Without it the
 check links with Rust's own linker and lists that link as not exercised.
@@ -72,24 +82,27 @@ For each release: raise `VERSION` (and `Cargo.toml` and the checkout recipe's
 `tools/release.sh --apply`, then JayOS's
 `tools/package-release.sh jayos-video <version> --apply`.
 
-The first is 1.0.0, the code as it left JayOS. Until it is made and pinned,
-JayOS's recipe pins none, JayOS cannot build this package, and its Camera
-page says so where it would offer the install: the camera's own controls and
-the preview work without it, and the effects, the background and the look
-before dimming wait for the release.
+The first is 1.0.0, the code as it left JayOS, tagged on 2026-12-04 and
+pinned by JayOS's recipe by tag and commit. Its workflow run, then one job,
+failed in `tests/shell/test-packaging.sh` on the ubuntu-26.04 runner, whose
+`env` links libselinux and libsystemd and was refused as a stand-in for a
+binary that links libc alone, so it has no release page; the suite builds its
+stand-ins itself now. JayOS builds from the signed tag and not from the page.
 
 ## What has run, and what has only been read
 
-Run, in a container that is not Arch (Ubuntu 24.04, cargo stable, OpenSSH
-installed for the release suite): `tests/shell/test-release.sh` against
-scratch repositories, a bare origin and two keys `ssh-keygen` made for the
-run -- every refusal above, a release made, signed, verified and pushed, a
-stranger's key refused with the tag deleted unpushed, `verify` over a
-lightweight tag, an unsigned one, a stranger's, one off `main` and one whose
-`VERSION` says otherwise, the notes counted from the release before, and
-`publish`'s call of `gh release create` against a stand-in.
+Run, last on 2026-12-06, in a container that is not Arch (Ubuntu 24.04, Rust
+1.100.1, OpenSSH installed for the release suite): `tests/shell/test-release.sh`,
+59 assertions, against scratch repositories, a bare origin and two keys
+`ssh-keygen` made for the run -- every refusal above, a release made, signed,
+verified and pushed, a stranger's key refused with the tag deleted unpushed,
+`verify` over a lightweight tag, an unsigned one, a stranger's, one off
+`main` and one whose `VERSION` says otherwise, the notes counted from the
+release before, `publish`'s call of `gh release create` against a stand-in,
+and the workflow's two jobs, each held to its permission, with every action
+pinned by commit.
 
-Read, not run: makepkg, which this container does not have, so neither
-recipe has run under it; pacman installing what it makes; the workflow on
-GitHub's runners; `gh release create` against GitHub; and a release of this
-repository, of which none exists yet.
+On GitHub's runners the workflow, as one job, verified v1.0.0 and failed its
+check, as above. Read, not run: makepkg, which this container does not have,
+so neither recipe has run under it; pacman installing what it makes; the
+workflow as two jobs; and `gh release create` against GitHub.

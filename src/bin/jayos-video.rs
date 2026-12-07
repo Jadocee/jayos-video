@@ -47,7 +47,7 @@ use jayos_video::pipe::{Engine, Masker, RawSink, RawSource, Shape, Source};
 use jayos_video::pixel;
 use jayos_video::support::{cli::Args, emit, store};
 use jayos_video::v4l2::abi::{self, fourcc_name};
-use jayos_video::v4l2::capture::Capture;
+use jayos_video::v4l2::capture::{readable, Capture};
 use jayos_video::v4l2::dev::{Device, Direction};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
@@ -688,12 +688,8 @@ fn look(args: &Args) -> ExitCode {
         }
         Err(e) => return emit::failure(format!("{}: {e}", node.display())),
     };
-    if !pixel::can_decode(capture.format().pixelformat) {
-        return emit::failure(format!(
-            "{} gave {} and this can only read uncompressed formats",
-            node.display(),
-            fourcc_name(capture.format().pixelformat)
-        ));
+    if let Err(why) = readable(capture.format()) {
+        return emit::failure(format!("{} {why}", node.display()));
     }
     let result = look_through(&mut detector, &mut capture, deadline, None);
     // Closed before the answer is printed, so the light is off by the time

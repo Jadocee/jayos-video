@@ -45,6 +45,36 @@ use super::dev::Device;
 /// falls behind no matter how deep the queue is.
 const WANT_BUFFERS: u32 = 4;
 
+/// The longest side a negotiated frame may have, in pixels.
+///
+/// The width and height are the driver's answer to `S_FMT`, which a USB camera
+/// answers from its own descriptors, and every buffer the pipeline keeps is
+/// sized from them: a camera that offered 65535 a side had the daemon reserve
+/// gigabytes a frame, and overflowed the `u32` the output's frame size is
+/// carried in. 4096 holds every 4K webcam, a size the pipeline already cannot
+/// keep up with (docs/VIDEO.md, *What it costs*).
+pub const MAX_SIDE: u32 = 4096;
+
+/// Whether the pipeline can read what a camera agreed to, or why not: an
+/// uncompressed format it decodes, at an even width, since 4:2:2 carries pixels
+/// in pairs, and no side of zero or past [`MAX_SIDE`].
+pub fn readable(format: &PixFormat) -> Result<(), String> {
+    if !crate::pixel::can_decode(format.pixelformat) {
+        return Err(format!(
+            "gave {} and this can only read uncompressed formats",
+            abi::fourcc_name(format.pixelformat)
+        ));
+    }
+    let (width, height) = (format.width, format.height);
+    if width == 0 || height == 0 || width > MAX_SIDE || height > MAX_SIDE {
+        return Err(format!("gave {width}x{height}, and this reads up to {MAX_SIDE} a side"));
+    }
+    if !width.is_multiple_of(2) {
+        return Err(format!("gave {width}x{height}, an odd width, which 4:2:2 cannot carry"));
+    }
+    Ok(())
+}
+
 /// How long to wait for a frame before concluding something is wrong.
 ///
 /// Long next to a frame interval (33ms at thirty a second) and short next to a
@@ -224,5 +254,37 @@ impl Drop for Capture {
         // refuse rather than ours to cause.
         self.buffers.clear();
         let _ = self.dev.request_buffers(buf_type::VIDEO_CAPTURE, memory::MMAP, 0);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn format(pixelformat: u32, width: u32, height: u32) -> PixFormat {
+        PixFormat { width, height, pixelformat, ..Default::default() }
+    }
+
+    #[test]
+    fn a_decodable_format_at_a_webcams_size_is_readable() {
+        assert_eq!(readable(&format(abi::pix::YUYV, 1280, 720)), Ok(()));
+        assert_eq!(readable(&format(abi::pix::NV12, MAX_SIDE, MAX_SIDE)), Ok(()));
+    }
+
+    #[test]
+    fn a_size_past_max_side_or_of_zero_is_refused_before_anything_is_sized_from_it() {
+        for (w, h) in
+            [(65535, 65535), (MAX_SIDE + 2, 720), (1280, MAX_SIDE + 1), (0, 720), (1280, 0)]
+        {
+            let why = readable(&format(abi::pix::YUYV, w, h)).unwrap_err();
+            assert!(why.contains(&format!("{w}x{h}")), "{why}");
+        }
+    }
+
+    #[test]
+    fn an_odd_width_and_a_compressed_format_are_refused() {
+        assert!(readable(&format(abi::pix::YUYV, 641, 480)).unwrap_err().contains("odd width"));
+        let why = readable(&format(abi::pix::MJPG, 1280, 720)).unwrap_err();
+        assert!(why.contains("uncompressed"), "{why}");
     }
 }

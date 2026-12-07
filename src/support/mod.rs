@@ -20,7 +20,10 @@
 //! read the same file there, so the two answer one way.
 //!
 //! The edits are two module paths -- `crate::emit` in `cli`, and a doc link in
-//! `emit` -- since the modules sit under `support` here.
+//! `emit` -- since the modules sit under `support` here, and one of this
+//! copy's own, which jayos-moonlander's copy carries too: `store::write_atomic`
+//! makes its temporary new, at 0600, where JayOS's creates it through any link
+//! at its name (`create_temporary` says why).
 //!
 //! `infrared` was carried again from JayOS commit ab4ecbd1, JayOS's side of the
 //! move, whose header now says that this copy exists; the other four are

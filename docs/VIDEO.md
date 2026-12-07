@@ -52,6 +52,20 @@ stops it; from a terminal:
 systemctl --user enable --now jayos-videod.service
 ```
 
+**The unit limits what the daemon may do**, since 2026-12-06, with the
+directives a user manager applies without a namespace, each a prctl or a
+seccomp filter: no new privileges, Unix sockets alone, no namespaces, no
+real-time policy, no setuid or setgid files, no personality change, no
+memory both writable and executable, native system calls only, and a umask
+of 0077. None touches the camera, the loopback device, the daemon's files or
+its socket, and `tests/shell/test-packaging.sh` holds each to the daemon's
+code: it starts no program, opens no socket but its own Unix one, and tract
+generates no code at run time. The namespaced ones -- `ProtectSystem=`,
+`PrivateTmp=` and the rest -- bring `PrivateUsers=` with them in a user unit,
+which would put the devices' owners out of reach, and are not taken. Its
+start limit is in `[Unit]` now, where systemd reads it; in `[Service]` the
+interval was ignored and the daemon restarted for good.
+
 A file of the same name in `/etc/modprobe.d/` or `/etc/modules-load.d/` masks
 the package's, as `/etc` does for any drop-in of an identical basename. JayOS
 wrote both files there itself before this package carried them, and removes
@@ -103,6 +117,31 @@ it -- a second writer means a lost update every time a slider moves while the
 daemon is saving. `contract/runtime.txt` lists every file the two programs
 write and read; the paths are JayOS's, since its shell reads them.
 
+**A connection the daemon cannot take is waited out**, since 2026-12-06.
+Each connection to its socket needs a descriptor, and the line's reader a
+second. A daemon with one descriptor left ended at the next client, since the
+release build aborts on a panic, and the virtual camera went with it; and
+with none left, a failed accept was tried again at once, which spun a core
+for as long as the shortage lasted. Now the socket's thread says the first failure in the
+journal, with its cause, tries again every tenth of a second, and says
+nothing more until a connection is served, when it says so with how many
+tries failed; a shortage that comes and goes says at most two lines a minute.
+The video loop waits on none of it (`control::serve`; `tests/serve.rs` runs
+it out of descriptors).
+
+**Nothing the daemon says can end it**, and a socket thread it cannot have is
+a failure to start, said as one, since the same day. Every line said from a
+thread the daemon keeps running -- the socket's lapses, and the segmentation
+model's pinning each time the background is turned on -- is one write to
+stderr whose refusal is ignored (`src/journal.rs`), where `eprintln!`
+panicked over a stderr that refused it, a journal stream or a terminal
+pipeline whose reader had gone. And as it starts, a thread for the socket
+that the system will not give it -- no descriptor for the thread's handle on
+the listener, or no room for the thread -- ends the daemon with the reason
+and an exit status, as any other failure to start does, where it was a panic
+(`control::serve_in_background`). What it prints as it starts and as it ends
+is JayOS's copied `support/` code's, and is unchanged.
+
 **The camera it reads** is the `cameraDevice` key of JayOS's `settings.json`,
 or the first node offering a format it decodes. A node whose every format is
 greyscale is passed over: on a laptop whose Windows Hello camera is the same
@@ -111,6 +150,15 @@ as the webcam. A camera named in `cameraDevice` is still honoured as named,
 and where the infrared camera is the only one, the daemon says so rather than
 publishing it (`src/choose.rs`, and `src/support/infrared.rs`, which is
 JayOS's own test copied, so the two answer one way).
+
+**What the camera agrees to is checked before anything is sized from it.**
+The width and height are the driver's answer, which a USB camera gives from
+its own descriptors, and every frame buffer is sized from them, so a side of
+zero or past 4096, an odd width or a compressed format is refused, at start,
+by the look, and when a lost camera is opened again (`capture::readable`).
+A camera opened again is taken only at the size the virtual camera was
+agreed at with its consumers; at another, it is closed and black published,
+with the reason in the status.
 
 ---
 
@@ -282,6 +330,16 @@ read and whether it is there:
 {"built_in": true, "model_present": true, "model_path": "/usr/share/jayos-video/models/selfie-segmentation.onnx", "running": false}
 ```
 
+**Both pins were checked against their publishers on 2026-12-06.**
+onnx-community's repository is still at the pinned commit, and opencv_zoo's
+`main` is the pinned commit; each file's sha256 is the one its publisher's
+Git LFS pointer gives. opencv_zoo's one newer YuNet file,
+`face_detection_yunet_2026may.onnx` (sha256 `ebafce4e…`), is the dynamic
+input sibling *Asking tract* below names: `probe-model` reaches `runnable`
+on it and not `ran`, since its height and width are symbolic, so it would
+need its input fixed in the code and the facing test measured again, and the
+pin stays on the 2023mar file.
+
 **Both are the published files, unmodified.** The segmentation model does not
 load as published: it declares a symbolic `batch_size` and 145 stale
 `value_info` entries, and tract refuses to unify the symbol with 1.
@@ -450,7 +508,70 @@ Run, in a container that is not Arch, with no camera and no kernel module:
 in a state directory and without them; `tests/shell/test-packaging.sh` and
 `tests/shell/test-release.sh`; and `tools/check.sh` over the tree.
 
+Run again on 2026-12-06, under Rust 1.100.1, with no camera, no kernel module
+and no model installed: `tools/check.sh`, exit 0, with 180 unit and
+integration tests with `segmentation` and 179 without it, the pinning case
+being one only `segmentation` has, and `tests/shell/test-cli.sh` 32,
+`test-look.sh` 11, `test-packaging.sh` 81 and `test-release.sh` 59, the two
+model cases counted as not exercised; `cargo audit` over the lock's 122
+crates, no advisory and no warning; `systemd-analyze verify --user` (systemd
+255) over the unit, which is what found its start limit in the wrong section,
+and `systemd-analyze security --offline` scoring the unit 7.5 where it scored
+9.6; `jayos-video probe-model` over both YuNet files, each its publisher's by
+sha256; and nineteen mutations, each restored byte for byte and each failing
+its test: a size past 4096, a side of zero, an odd width and a compressed
+format let through; a camera opened again at another size, and unreadable,
+taken; the temporary made through a link, a stale one not removed, and one at
+the default mode; the start limit put back under `[Service]`, a limit
+misspelled and `NoNewPrivileges=` dropped; the daemon given a `Command`, a TCP
+socket and an executable mapping; the lock not taken; and in the workflow, the
+check given a write token, the publish not waiting for it, and an action
+pinned by tag. Two more, each stand-in built to link libselinux as the
+runner's `env` did, failed `tests/shell/test-packaging.sh` as v1.0.0's run
+failed.
+
+And for the socket's server, the same day: `tests/serve.rs`, which runs
+`control::serve` in a process of its own with its descriptor table filled --
+the shortage said once, with its cause, before any client came; a second of
+it costing the server less CPU than the quarter of a second the test allows,
+859 µs when measured once by hand; a waiting client closed unanswered when
+one descriptor came free; and an answer, and the lapse's end said, once all
+had -- passed a hundred runs in a row, as `tests/control.rs` did. Seven
+mutations, each restored byte for byte, each failed a test: the duplicate's
+`expect` put back; the back-off removed; a failed accept skipped, as it was;
+the guard that says a lapse once removed; the quiet removed; the failures of
+a lapse inside the quiet not carried; and an end line given to a lapse that
+was never said. Run first inside `tests/control.rs`, the test's server
+process held a copy of another test's lock as it started, and that test
+failed in 8 of 120 runs; and its own end line was cut off once in 191 runs,
+after the first of the three writes strace shows a line took. The test has a
+program of its own now, and the line is one write.
+
+And for the two abort paths left after that, the same day. `tests/journal.rs`
+holds the line helper to one write, newline and all, and to no panic over a
+writer that refuses every write, over `/dev/full`, and over a pipe with no
+reader; and, in a process of its own whose stderr's reader the test has
+closed, to no panic where `eprintln!`, run there first, does panic, with the
+segmentation model's pinning run there through `Segmenter::load`, over a model
+built with a symbolic batch dimension. `tests/serve.rs` starts the socket's
+thread with no descriptor for its handle, and with an address space too small
+for its stack, each an error naming its cause, and where neither is short,
+serving. `tests/shell/test-packaging.sh` holds the daemon's code to no
+`expect` or `unwrap`, and to no print macro outside `support/`.
+`tests/journal.rs` and `tests/serve.rs` each passed fifty runs in a row. Of
+eleven mutations, each restored byte for byte, ten failed a test: the helper's
+write `expect`ed, written in pieces, put through `eprintln!`, and saying
+nothing; the pinning line and the socket's line each put back to `eprintln!`;
+the thread's handle `expect`ed; `thread::spawn` put back; no thread started;
+and `run()` `expect`ing the thread. The eleventh, `run()` discarding the
+thread's error with `let _`, failed none, since `run()` needs a camera to
+reach that line; a result left unused there instead is refused by the check's
+Clippy, as tried.
+
 Read, not run: a camera opened, a frame published on a loopback node, the
-daemon's socket under load, Chromium listing the virtual camera, makepkg
-building either recipe, pacman installing the package and running its install
-file, and modprobe reading the drop-ins from `/usr/lib`.
+daemon's socket under load, the daemon itself out of descriptors -- whose
+server `tests/serve.rs` runs, but which needs a camera to start -- and its
+exit when the socket's thread cannot be had, the daemon under its unit's
+limits, Chromium listing the virtual camera, makepkg building either recipe,
+pacman installing the package and running its install file, and modprobe
+reading the drop-ins from `/usr/lib`.

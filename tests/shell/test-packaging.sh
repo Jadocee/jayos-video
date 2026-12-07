@@ -175,8 +175,26 @@ check "a verb steps.sh does not have: refused" 1 "$ST"
 # ── the gates check puts in front of a package ───────────────────────────────
 echo
 echo "steps.sh check"
+# THE STAND-IN BINARIES ARE BUILT HERE, by the C compiler cargo links with, so
+# each links libc alone on any machine and the NEEDED gate reads it as it
+# reads a real build. They were the machine's own env(1) and true(1), and on
+# Ubuntu 26.04's runner env is uutils' multicall binary, which links
+# libselinux and libsystemd: the gate refused it, and v1.0.0's release with
+# it. ENV_BIN runs its first argument, so `jayos-video segment` runs the
+# `segment` below, which answers as a build with the engine does; TRUE_BIN
+# does nothing, as a build without the engine says nothing.
+ENV_BIN="$WORK/standin-env"
+TRUE_BIN="$WORK/standin-true"
+standins() {
+    printf '#include <unistd.h>\nint main(int argc, char **argv) {\n    if (argc > 1) {\n        execvp(argv[1], argv + 1);\n        return 127;\n    }\n    return 0;\n}\n' \
+        > "$ENV_BIN.c"
+    printf 'int main(void) { return 0; }\n' > "$TRUE_BIN.c"
+    command -v cc >/dev/null 2>&1 && cc -o "$ENV_BIN" "$ENV_BIN.c" && cc -o "$TRUE_BIN" "$TRUE_BIN.c"
+}
 if ! command -v readelf >/dev/null 2>&1; then
     skip "check's gates not exercised: readelf (binutils) is not installed"
+elif ! standins; then
+    skip "check's gates not exercised: no C compiler here built the stand-in binaries"
 else
     # A cargo that answers 0 and writes down what it was asked, and two suites
     # that answer as a file says: the gates are steps.sh's, and what cargo or
@@ -187,10 +205,6 @@ else
     # ld.mold, for steps.sh to find as the recipes' makedepends put it there;
     # nothing runs it, since the cargo links nothing.
     printf '#!/bin/sh\nexit 0\n' > "$WORK/bin/ld.mold"
-    # THE STAND-IN jayos-video IS env(1): an ELF that links libc alone, so the
-    # NEEDED gate reads it as it reads the real one, and that runs its first
-    # argument -- so `jayos-video segment` runs the `segment` below, which
-    # answers as a build with the engine does.
     printf '#!/bin/sh\necho '"'"'{"built_in": true, "model_present": false}'"'"'\n' > "$WORK/bin/segment"
     chmod +x "$WORK/bin/cargo" "$WORK/bin/ld.mold" "$WORK/bin/segment"
     for s in test-cli.sh test-look.sh; do
@@ -198,7 +212,6 @@ else
             "$s" "$WORK/suite.bin" "$WORK/suite.status" > "$TREE/tests/shell/$s"
     done
     touch "$TREE/Cargo.lock"
-    ENV_BIN=$(command -v env)
     stepcheck() { (PATH="$WORK/bin:$PATH" bash "$TREE/packaging/steps.sh" check 2>&1); }
 
     rm -f "$TREE"/target/release/jayos-*
@@ -207,7 +220,7 @@ else
     says "saying so" "build first" "$OUT"
 
     cp "$ENV_BIN" "$TREE/target/release/jayos-video"
-    cp /bin/true "$TREE/target/release/jayos-videod"
+    cp "$TRUE_BIN" "$TREE/target/release/jayos-videod"
     : > "$WORK/cargo.calls"; : > "$WORK/suite.bin"
     OUT=$(stepcheck); ST=$?
     check "binaries that link libc alone, with the engine, tests and suites passing: exit 0" 0 "$ST"
@@ -219,7 +232,7 @@ else
 
     # A release jayos-video that says it was built without the engine: a
     # package that would install the models and never read them.
-    cp /bin/true "$TREE/target/release/jayos-video"
+    cp "$TRUE_BIN" "$TREE/target/release/jayos-video"
     : > "$WORK/cargo.calls"
     OUT=$(stepcheck); ST=$?
     check "a build without segmentation: refused before the tests" "1|" "$ST|$(cat "$WORK/cargo.calls")"
@@ -242,7 +255,7 @@ else
         OUT=$(stepcheck); ST=$?
         check "a binary that links a library depends= does not install: refused" 1 "$ST"
         says "naming the library" "links what depends= does not install" "$OUT"
-        cp /bin/true "$TREE/target/release/jayos-videod"
+        cp "$TRUE_BIN" "$TREE/target/release/jayos-videod"
     else
         skip "the NEEDED refusal not exercised: no program here links a library outside glibc and gcc-libs"
     fi
@@ -360,6 +373,73 @@ check "a modprobe that fails: said, never a failed install" "0|modinfo v4l2loopb
     "$ST|$(paste -sd'|' "$WORK/kmod.calls")"
 says "naming where to look" "dkms status" "$OUT"
 rm -f "$WORK/modprobe.status"
+
+# ── the user unit ────────────────────────────────────────────────────────────
+echo
+echo "share/systemd/user/jayos-videod.service"
+UNIT="$ROOT/share/systemd/user/jayos-videod.service"
+# Each key as "[Section] Key=value", comment lines left out.
+unit_keys() { awk '/^[[:space:]]*[#;]/ { next } /^\[/ { s = $0; next } /=/ { print s " " $0 }' "$UNIT"; }
+check "the start limit's two keys in [Unit], where systemd reads both" \
+    "[Unit] StartLimitBurst=5|[Unit] StartLimitIntervalSec=120" \
+    "$(unit_keys | grep -F ' StartLimit' | paste -sd'|' -)"
+check "the daemon's limits, each in [Service]" \
+    "NoNewPrivileges=yes|RestrictAddressFamilies=AF_UNIX|RestrictNamespaces=yes|RestrictRealtime=yes|RestrictSUIDSGID=yes|LockPersonality=yes|MemoryDenyWriteExecute=yes|SystemCallArchitectures=native|UMask=0077" \
+    "$(unit_keys | grep -E '^\[Service\] (NoNewPrivileges|Restrict[A-Za-z]+|LockPersonality|MemoryDenyWriteExecute|SystemCallArchitectures|UMask)=' \
+        | sed 's/^\[Service\] //' | paste -sd'|' -)"
+# What each limit forbids, sought in the code the unit runs: every source
+# file but the client's, which the unit never starts, up to its tests, with
+# comment lines left out, so a comment naming a call cannot stand in for it.
+mapfile -t DAEMON_SRC < <(find "$ROOT/src" -name '*.rs' ! -path "$ROOT/src/bin/jayos-video.rs" | sort)
+daemon_code() {
+    local f
+    for f in "${DAEMON_SRC[@]}"; do
+        awk '/^#\[cfg\(test\)\]/ { exit } /^[[:space:]]*\/\// { next } { print }' "$f"
+    done
+}
+CODE=$(daemon_code)
+forbids() { # forbids <what> <pattern the code must not hold>
+    local found
+    found=$(grep -nE -- "$2" <<<"$CODE" | head -3)
+    if [[ -z "$found" ]]; then pass "$1"; else bad "$1"; printf '         | %s\n' "$found"; fi
+}
+check "the code read for it is the daemon's: its own file and the library's" "1|0" \
+    "$(printf '%s\n' "${DAEMON_SRC[@]}" | grep -c '/src/bin/jayos-videod\.rs$')|$(printf '%s\n' "${DAEMON_SRC[@]}" | grep -c '/src/bin/jayos-video\.rs$')"
+forbids "NoNewPrivileges: it starts no other program" 'Command::new|process::Command|libc::exec|posix_spawn'
+forbids "RestrictAddressFamilies=AF_UNIX: no socket but a Unix one" 'TcpStream|TcpListener|UdpSocket|libc::socket\(|AF_INET|AF_NETLINK|AF_PACKET'
+forbids "RestrictNamespaces: it makes none" 'unshare|setns|CLONE_NEW'
+forbids "RestrictRealtime: no real-time policy" 'sched_setscheduler|SCHED_FIFO|SCHED_RR|SCHED_DEADLINE'
+forbids "RestrictSUIDSGID: no setuid or setgid mode" 'S_ISUID|S_ISGID|0o[1-7][0-7]{3}\b'
+forbids "LockPersonality: no personality call" 'personality'
+forbids "MemoryDenyWriteExecute: nothing mapped executable" 'PROT_EXEC|mprotect'
+# And what the release profile's panic = "abort" makes of a panic: the
+# daemon's end, and the virtual camera's. So no expect or unwrap, whose
+# failure the system or a client can bring; and no print macro outside
+# support/, JayOS's copies, which print only as the daemon starts and ends:
+# eprintln! panics where stderr refuses the line, and every line said from a
+# thread the daemon keeps running goes through journal, which cannot.
+forbids "panic = \"abort\": no expect or unwrap in the daemon's code" '\.(expect|unwrap)\('
+check "and no print macro outside support/: its threads' lines go through journal" "" \
+    "$(for f in "${DAEMON_SRC[@]}"; do
+        [[ "$f" == "$ROOT/src/support/"* ]] && continue
+        awk '/^#\[cfg\(test\)\]/ { exit } /^[[:space:]]*\/\// { next } { print FILENAME ":" FNR ": " $0 }' "$f"
+    done | grep -E '\b(e?print(ln)?)!' | sed "s|^$ROOT/||" | head -3)"
+check "and no code generator among the crates it links" "" \
+    "$(grep -oE '^name = "(cranelift[a-z_-]*|dynasm[a-z_-]*|wasmtime[a-z_-]*|llvm[a-z_-]*|inkwell)"' "$ROOT/Cargo.lock" || true)"
+# systemd's own reading of the file, where systemd-analyze is installed: a key
+# it does not know, or one in a section that does not take it, is a line
+# naming the file. ExecStart is pointed at a program that exists, which verify
+# asks for, and the user manager is given a runtime directory of its own.
+if ! command -v systemd-analyze >/dev/null 2>&1; then
+    skip "systemd's reading of the unit not exercised: systemd-analyze is not installed"
+else
+    mkdir -p "$WORK/unit" "$WORK/unit-run"
+    chmod 700 "$WORK/unit-run"
+    sed "s|^ExecStart=.*|ExecStart=$(command -v true)|" "$UNIT" > "$WORK/unit/jayos-videod.service"
+    OUT=$(cd "$WORK/unit" && XDG_RUNTIME_DIR="$WORK/unit-run" systemd-analyze verify --user ./jayos-videod.service 2>&1)
+    check "systemd-analyze verify: no key it does not know, nor one out of its section" "" \
+        "$(grep -F 'jayos-videod.service:' <<<"$OUT" || true)"
+fi
 
 # ── the crate is linked with mold ────────────────────────────────────────────
 echo

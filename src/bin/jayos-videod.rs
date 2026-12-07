@@ -56,7 +56,7 @@ use jayos_video::pixel::{self, Frame};
 use jayos_video::segment::{self, Worker};
 use jayos_video::support::{cli::Args, emit, store};
 use jayos_video::v4l2::abi::{self, fourcc_name, PixFormat};
-use jayos_video::v4l2::capture::{Capture, FRAME_TIMEOUT};
+use jayos_video::v4l2::capture::{readable, Capture, FRAME_TIMEOUT};
 use jayos_video::v4l2::output::Output;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
@@ -176,6 +176,25 @@ fn apply_set(current: &Settings, key: &str, value: &str) -> Result<Settings, Str
 struct Command {
     line: String,
     reply: Sender<String>,
+}
+
+/// Whether a camera opened again can stand in for the one the daemon started
+/// with: readable, and at the size the virtual camera was agreed at with its
+/// consumers, which every frame written to it has to be.
+///
+/// A camera that came back at another size, another device at its node or
+/// the same one choosing differently, went unchecked: its frames were decoded
+/// at the new size and dropped at the output one by one, and a camera that
+/// came back at 65535 a side was sized from without a look.
+fn fits(format: &PixFormat, width: u32, height: u32) -> Result<(), String> {
+    readable(format)?;
+    if (format.width, format.height) != (width, height) {
+        return Err(format!(
+            "came back at {}x{}, and the virtual camera was agreed at {width}x{height}",
+            format.width, format.height
+        ));
+    }
+    Ok(())
 }
 
 fn err_json(message: impl std::fmt::Display) -> String {
@@ -373,11 +392,16 @@ impl Daemon {
     fn reopen(&mut self) {
         self.next_reopen = Instant::now() + REOPEN_AFTER;
         match Capture::open(&self.camera_node, &self.want, self.want_fps) {
-            Ok(c) => {
-                self.fps = c.rate();
-                self.capture = Some(c);
-                self.error = None;
-            }
+            Ok(c) => match fits(c.format(), self.width, self.height) {
+                Ok(()) => {
+                    self.fps = c.rate();
+                    self.capture = Some(c);
+                    self.error = None;
+                }
+                // Closed again, and black published until a camera that fits
+                // comes back: the error says why.
+                Err(why) => self.error = Some(format!("{} {why}", self.camera_node.display())),
+            },
             Err(e) => self.error = Some(format!("{}: {e}", self.camera_node.display())),
         }
     }
@@ -508,13 +532,7 @@ fn start(plan: &Plan) -> Result<Daemon, String> {
     let capture = Capture::open(&plan.camera, &want, plan.fps)
         .map_err(|e| format!("{}: {e}", plan.camera.display()))?;
     let got = *capture.format();
-    if !pixel::can_decode(got.pixelformat) {
-        return Err(format!(
-            "{} gave {} and this can only read uncompressed formats",
-            plan.camera.display(),
-            fourcc_name(got.pixelformat)
-        ));
-    }
+    readable(&got).map_err(|why| format!("{} {why}", plan.camera.display()))?;
     // THE OUTPUT IS SIZED FROM WHAT THE CAMERA GAVE, not from what was asked
     // for. `S_FMT` returns the nearest thing the driver could do, and a
     // loopback device set to the requested size while the camera produces
@@ -578,25 +596,25 @@ fn run(args: &Args, once: bool) -> ExitCode {
     }
 
     // The socket thread. It accepts and forwards; it does not answer, because
-    // the answer is a fact about state the video loop owns.
+    // the answer is a fact about state the video loop owns. A connection it
+    // cannot take or serve is `control::serve`'s to ride out, so a process
+    // short of descriptors keeps its video and answers again once it is not;
+    // a thread it cannot have at all is a failure to start, said as one.
     let (tx, rx) = mpsc::channel::<Command>();
-    let listener = bound.listener.try_clone().expect("a listener can be cloned");
-    std::thread::spawn(move || {
-        for stream in listener.incoming() {
-            let Ok(mut stream) = stream else { continue };
-            let (reply_tx, reply_rx) = mpsc::channel();
-            let mut answer = None;
-            control::serve_one(&mut stream, |line| {
-                if tx.send(Command { line: line.to_owned(), reply: reply_tx }).is_err() {
-                    return err_json("the daemon is stopping");
-                }
-                // Bounded: the video loop drains this once per frame, so an
-                // answer is at most a frame away unless it has stopped.
-                answer = reply_rx.recv_timeout(Duration::from_secs(2)).ok();
-                answer.clone().unwrap_or_else(|| err_json("the daemon did not answer in time"))
-            });
+    let serving = control::serve_in_background(&bound.listener, move |line| {
+        let (reply_tx, reply_rx) = mpsc::channel();
+        if tx.send(Command { line: line.to_owned(), reply: reply_tx }).is_err() {
+            return err_json("the daemon is stopping");
         }
+        // Bounded: the video loop drains this once per frame, so an answer is
+        // at most a frame away unless it has stopped.
+        reply_rx
+            .recv_timeout(Duration::from_secs(2))
+            .unwrap_or_else(|_| err_json("the daemon did not answer in time"))
     });
+    if let Err(why) = serving {
+        return emit::failure(why);
+    }
 
     let mut last_status = Instant::now();
     let mut since_status = 0u64;
@@ -695,6 +713,27 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn format(pixelformat: u32, width: u32, height: u32) -> PixFormat {
+        PixFormat { width, height, pixelformat, ..Default::default() }
+    }
+
+    #[test]
+    fn a_camera_back_at_the_agreed_size_is_taken_again() {
+        assert_eq!(fits(&format(abi::pix::YUYV, 1280, 720), 1280, 720), Ok(()));
+        // Another uncompressed format is decoded as it comes; only the size
+        // is the virtual camera's.
+        assert_eq!(fits(&format(abi::pix::NV12, 1280, 720), 1280, 720), Ok(()));
+    }
+
+    #[test]
+    fn a_camera_back_at_another_size_or_unreadable_is_not() {
+        let why = fits(&format(abi::pix::YUYV, 640, 480), 1280, 720).unwrap_err();
+        assert!(why.contains("640x480") && why.contains("1280x720"), "{why}");
+        let why = fits(&format(abi::pix::YUYV, 65535, 65535), 1280, 720).unwrap_err();
+        assert!(why.contains("a side"), "{why}");
+        assert!(fits(&format(abi::pix::MJPG, 1280, 720), 1280, 720).is_err());
+    }
 
     #[test]
     fn setting_a_key_by_name_changes_only_that_key() {

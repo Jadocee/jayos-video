@@ -2,6 +2,7 @@ pub mod choose;
 pub mod control;
 pub mod effect;
 pub mod face;
+pub mod journal;
 pub mod mask;
 pub mod models;
 pub mod onnx;

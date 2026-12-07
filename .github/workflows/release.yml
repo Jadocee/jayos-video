@@ -4,9 +4,20 @@
 # main, VERSION its version -- runs the package's check at the tag, and
 # publishes the release with its notes. docs/RELEASES.md is the account.
 #
-# Not run here: nothing in this repository has run on GitHub's runners.
+# TWO JOBS, SO THAT THE BUILD NEVER HOLDS A TOKEN THAT CAN WRITE. The check
+# runs cargo's build scripts and every dependency's code, and a hosted runner
+# gives each step passwordless sudo, which reaches the job's token in the
+# runner's own memory whether or not the step was handed it. So the check
+# runs under a token that can only read, and the job that publishes, the
+# only one that can write, runs nothing but this repository's scripts and
+# gh, once the check has passed. It asks again that the tag is a release,
+# since it checks the tag out afresh.
+#
+# v1.0.0 ran as one job and failed in its packaging suite, which a later
+# commit mended; the two jobs have not run on GitHub's runners.
 # tools/publish-release.sh, which every step calls, is run by
-# tests/shell/test-release.sh against scratch repositories and keys.
+# tests/shell/test-release.sh against scratch repositories and keys, and that
+# suite holds each job to its permission.
 name: release
 
 on:
@@ -25,11 +36,11 @@ defaults:
     shell: bash
 
 jobs:
-  release:
+  check:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
-      contents: write
+      contents: read
     steps:
       # Every branch, so origin/main is there to check the tag against; the
       # same pinned checkout JayOS's workflows use.
@@ -54,6 +65,24 @@ jobs:
 
       - name: The package's check, at the tag
         run: tools/check.sh
+
+  publish:
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Check out the tag, with every branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: The tag is still signed by a listed key, on main, and VERSION's
+        env:
+          TAG: ${{ github.ref_name }}
+        run: tools/publish-release.sh verify "$TAG"
 
       - name: The notes
         env:
