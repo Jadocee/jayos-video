@@ -61,6 +61,15 @@ Ubuntu's runner has no mold, the linker the recipe builds with, so the
 workflow installs it from Ubuntu's archive before the check. Without it the
 check links with Rust's own linker and lists that link as not exercised.
 
+The check holds every shell script to ShellCheck with
+`--extended-analysis=false`, an option ShellCheck took from 0.10.0, since
+2027-01-01. Ubuntu 24.04's archive carries 0.9.0, which refuses it, so the
+workflow installs 0.12.0 from the project's own release before the check,
+refused unless its tarball has the sha256 pinned beside the step. The machine
+a release is made on needs ShellCheck 0.10 or later as well: without it the
+check ends with that step not exercised, exit 2, and `tools/release.sh`
+refuses the release.
+
 Then, in JayOS, `tools/package-release.sh jayos-video <version> --apply` pins
 the release: it fetches the tag, verifies it against JayOS's own
 `.github/allowed_signers`, writes its version and commit into the recipe, and
@@ -105,6 +114,8 @@ pinned by commit.
 On GitHub's runners the workflow, as one job, verified v1.0.0 and failed its
 check, as above, so nothing was published. A workflow runs from the file at
 its tag, and v1.0.0's is not run again: `1.0.1` follows it, with the two jobs
-and the fixes made since. Read, not run: makepkg, which this container does not have,
-so neither recipe has run under it; pacman installing what it makes; the
-workflow as two jobs; and `gh release create` against GitHub.
+and the fixes made since. `1.0.2` opens a camera that has stopped sending
+again, and waits for one that is not there when the daemon starts. Read, not
+run: makepkg, which this container does not have, so neither recipe has run
+under it; pacman installing what it makes; the workflow as two jobs; and
+`gh release create` against GitHub.

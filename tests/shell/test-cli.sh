@@ -214,6 +214,54 @@ if [[ -x "$DAEMON" ]]; then
     no "jayos-videod refuses an unknown flag" "$DAEMON" check --wobble=1
 fi
 
+# ── a daemon with no camera yet ──────────────────────────────────────────────
+#
+# A webcam unplugged at the login is one to wait for. The camera is named, so
+# this is the same on a machine that has one, and the output is a file, which is
+# never opened before there is a camera.
+if [[ -x "$DAEMON" ]] && command -v jq >/dev/null 2>&1; then
+    mkdir -m 700 "$WORK/run" "$WORK/home"
+    alone=(env XDG_RUNTIME_DIR="$WORK/run" HOME="$WORK/home")
+    GONE="$WORK/no-such-camera"
+    : > "$WORK/loopback"
+    told() { # told <args...>: the daemon run to its end, its status and its error
+        local rc
+        "${alone[@]}" timeout 10 "$DAEMON" "$@" > "$WORK/told" 2>/dev/null
+        rc=$?
+        printf '%s|%s' "$rc" "$(jq -r '.error // ""' "$WORK/told" 2>/dev/null)"
+    }
+    check "once, with no camera, ends at once and says so" "1|$GONE: " \
+        "$(told once --camera="$GONE" --output="$WORK/loopback" | cut -c1-$((2 + ${#GONE} + 2)))"
+    check "a size that is not one ends it, camera or none" "1|large is not a size. Write it as 1280x720" \
+        "$(told run --camera="$GONE" --output="$WORK/loopback" --size=large)"
+    if compgen -G '/dev/video*' >/dev/null; then
+        skip "a daemon with no loopback device not exercised: this machine has video nodes, and one may be it"
+    else
+        check "no loopback device ends it, camera or none" "1|no v4l2loopback device to publish on." \
+            "$(told run --camera="$GONE" | cut -d. -f1)."
+    fi
+
+    "${alone[@]}" "$DAEMON" run --camera="$GONE" --output="$WORK/loopback" > "$WORK/waiting.out" 2> "$WORK/waiting.err" &
+    WAITING=$!
+    for _ in $(seq 50); do
+        out=$("${alone[@]}" "$BIN" status 2>/dev/null)
+        [[ "$(jq -r '.running' <<<"$out" 2>/dev/null)" == true ]] && break
+        sleep 0.1
+    done
+    check "with no camera the daemon runs, streams nothing and says which camera" "true|false|$GONE|yes" \
+        "$(jq -r --arg c "$GONE" '[.running, .streaming, .camera, (if (.error // "" | startswith($c + ": ")) then "yes" else .error end)] | map(tostring) | join("|")' <<<"$out")"
+    out=$("${alone[@]}" "$BIN" set blur 40 2>/dev/null)
+    check "an effect set meanwhile is taken, and kept in its file" "40|40" \
+        "$(jq -r '.blur' <<<"$out")|$(jq -r '.blur' "$WORK/home/.local/state/quickshell/video/effects.json" 2>/dev/null)"
+    sleep 4.5
+    check "two tries later it is still waiting, has said so once, and has written it down" "running|1|false" \
+        "$(kill -0 "$WAITING" 2>/dev/null && echo running || echo ended)|$(grep -c 'waiting for the camera' "$WORK/waiting.err")|$(jq -r '.streaming' "$WORK/home/.local/state/quickshell/video/status.json" 2>/dev/null)"
+    kill "$WAITING" 2>/dev/null
+    wait "$WAITING" 2>/dev/null
+else
+    skip "a daemon with no camera yet not exercised: jq or jayos-videod is not there"
+fi
+
 # ── the verbs that take arguments ────────────────────────────────────────────
 #
 # `set` and `probe` were BOTH off by one -- `positional(1)` and `(2)` where

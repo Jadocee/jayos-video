@@ -160,6 +160,26 @@ A camera opened again is taken only at the size the virtual camera was
 agreed at with its consumers; at another, it is closed and black published,
 with the reason in the status.
 
+**A camera that is not there is waited for.** One missing when the daemon
+starts, or held by another program, is looked for every two seconds, with the
+reason in the status and once in the journal, and the settings answered for
+meanwhile. The status names the camera that would not open, as it does one
+that was lost, so that JayOS's preview lets go of the camera it is waiting
+for. The daemon ended there, and after five starts its unit gave up, so
+a webcam plugged in a minute after the login was never used. A missing
+loopback device and a wrong argument still end it at once, since waiting mends
+neither, and `once` waits for nothing. There is no virtual camera to choose
+until the camera comes, since the loopback is given its size from it.
+
+**A camera that stops sending is opened again.** After a resume or a fault on
+the bus a webcam's node can stay, every call on it succeed, and no frame come.
+The last picture then stood in a call for as long as that lasted, with the
+status saying it was streaming. Four seconds with no good frame now count as a
+lost camera: black is published, `streaming` is false and `error` says why, and
+the camera is opened again after two seconds, then four, and so on up to a
+minute while it opens and still sends nothing. The journal has one line for
+it, and a frame clears it.
+
 ---
 
 ## The effects
@@ -564,13 +584,20 @@ write `expect`ed, written in pieces, put through `eprintln!`, and saying
 nothing; the pinning line and the socket's line each put back to `eprintln!`;
 the thread's handle `expect`ed; `thread::spawn` put back; no thread started;
 and `run()` `expect`ing the thread. The eleventh, `run()` discarding the
-thread's error with `let _`, failed none, since `run()` needs a camera to
-reach that line; a result left unused there instead is refused by the check's
-Clippy, as tried.
+thread's error with `let _`, failed none, since `run()` needed a camera to
+reach that line then; a result left unused there instead is refused by the
+check's Clippy, as tried.
 
-Read, not run: a camera opened, a frame published on a loopback node, the
+And for the camera waited for and the one that stops sending: unit tests of
+when a camera counts as stalled and of each wait before it is opened again,
+and `tests/shell/test-cli.sh`, which starts the daemon over a camera that is
+not there, reads its status, sets an effect through it meanwhile, and holds
+that a missing loopback, a wrong size and `once` still end at once.
+
+Read, not run: a camera opened, one that stalls, a frame published on a
+loopback node, the
 daemon's socket under load, the daemon itself out of descriptors -- whose
-server `tests/serve.rs` runs, but which needs a camera to start -- and its
+server `tests/serve.rs` runs -- and its
 exit when the socket's thread cannot be had, the daemon under its unit's
 limits, Chromium listing the virtual camera, makepkg building either recipe,
 pacman installing the package and running its install file, and modprobe

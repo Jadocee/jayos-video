@@ -134,7 +134,7 @@ links_only_depends() { # links_only_depends <binary>
 # built_in true only when it was compiled with the feature. A package without
 # it would install the models and never read them.
 has_segmentation() { # has_segmentation <jayos-video>
-    "$1" segment 2>/dev/null | grep -q '"built_in": *true'
+    grep -q '"built_in": *true' <<<"$("$1" segment 2>/dev/null)"
 }
 
 step_check() {

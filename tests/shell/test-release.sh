@@ -122,8 +122,11 @@ check "the check runs under a token that reads, and only the publish, after it, 
     "check read check - -|publish write - publish check" "$(jobs_in | paste -sd'|' -)"
 # Comments left out, so that a comment naming the command cannot stand in for
 # the step.
-check "and installs mold, the linker the recipe builds with, before the check" "mold|tools/check.sh" \
-    "$(grep -vE '^[[:space:]]*#' "$WF" | grep -oE 'apt-get install -y --no-install-recommends mold$|tools/check\.sh$' | sed 's/.* //' | paste -sd'|' -)"
+check "and installs mold, the linker the recipe builds with, and ShellCheck, before the check" "mold|shellcheck|tools/check.sh" \
+    "$(grep -vE '^[[:space:]]*#' "$WF" | grep -oE 'apt-get install -y --no-install-recommends mold$|>> "\$GITHUB_PATH"$|tools/check\.sh$' \
+        | sed 's/.* mold$/mold/; s/.*GITHUB_PATH"$/shellcheck/' | paste -sd'|' -)"
+check "and ShellCheck 0.12.0, from the project's release, held to its tarball's sha256" "1|1|1|1" \
+    "$(grep -cE '^[[:space:]]+SHELLCHECK_URL: https://github\.com/koalaman/shellcheck/releases/download/v0\.12\.0/shellcheck-v0\.12\.0\.linux\.x86_64\.tar\.xz$' "$WF")|$(grep -cE '^[[:space:]]+SHELLCHECK_SHA256: [0-9a-f]{64}$' "$WF")|$(grep -cxF '          echo "$SHELLCHECK_SHA256  $RUNNER_TEMP/shellcheck.tar.xz" | sha256sum -c -' "$WF")|$(grep -cxF '          echo "$RUNNER_TEMP/shellcheck-v0.12.0" >> "$GITHUB_PATH"' "$WF")"
 # Each job checks the tag out for itself: two actions, both pinned by a whole
 # commit, both fetching every branch.
 check "with every action pinned by commit, and every branch fetched in each job" "2|2|2" \

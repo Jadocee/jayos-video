@@ -47,10 +47,18 @@
 //! is watching sees something honest rather than the last picture frozen
 //! forever, and retries the open every couple of seconds. Nothing else in the
 //! process notices.
+//!
+//! A camera can also go without saying so: its node is still there after a
+//! resume, every call on it succeeds, and no frame comes. That is a lost
+//! camera too, four seconds on ([`stalled`]), opened again after a wait that
+//! grows while it goes on sending nothing. And one that is not there yet when
+//! the daemon starts is waited for ([`wait_for_camera`]), since a login with
+//! the webcam unplugged is as ordinary as unplugging it after.
 
 use jayos_video::choose::{choose, remembered_camera};
 use jayos_video::control::{self, Bound};
 use jayos_video::effect::{Pipeline, Settings};
+use jayos_video::journal;
 use jayos_video::mask::Mask;
 use jayos_video::pixel::{self, Frame};
 use jayos_video::segment::{self, Worker};
@@ -61,7 +69,7 @@ use jayos_video::v4l2::output::Output;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::sync::mpsc::{self, Sender, TryRecvError};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::time::{Duration, Instant};
 
 /// What the daemon asks the camera for when nothing says otherwise.
@@ -79,6 +87,14 @@ const DEFAULT_FPS: u32 = 30;
 
 /// How long to wait before trying a lost camera again.
 const REOPEN_AFTER: Duration = Duration::from_secs(2);
+
+/// How long a camera may send nothing before it counts as lost. Two of the
+/// waits `turn` makes, so one slow frame in a dark room is not it.
+const STALLED_AFTER: Duration = Duration::from_secs(2 * FRAME_TIMEOUT.as_secs());
+
+/// The longest wait before opening a camera again that opens and then sends
+/// nothing. Each open turns its light on and costs the USB bus a stream.
+const STALL_WAIT_AT_MOST: Duration = Duration::from_secs(60);
 
 /// How often the status document is rewritten.
 ///
@@ -118,6 +134,30 @@ struct Status {
     /// Whether the background effects can work, and why not when they cannot.
     segmentation: segment::Report,
     settings: Settings,
+}
+
+impl Status {
+    /// Before there is a camera to start over. `camera` is the one that would
+    /// not open, where there is one. Named, a page that shows a preview knows
+    /// this is waiting for the same camera, and lets go of it.
+    fn waiting(settings: &Settings, camera: Option<&Path>, why: &str) -> Status {
+        Status {
+            running: true,
+            streaming: false,
+            camera: camera.map(|path| path.display().to_string()),
+            output: None,
+            format: None,
+            width: None,
+            height: None,
+            fps: None,
+            published_per_second: 0,
+            published: 0,
+            dropped: 0,
+            error: Some(why.to_owned()),
+            segmentation: segment::Report::absent(),
+            settings: settings.clone(),
+        }
+    }
 }
 
 fn write_status(status: &Status) {
@@ -197,8 +237,59 @@ fn fits(format: &PixFormat, width: u32, height: u32) -> Result<(), String> {
     Ok(())
 }
 
+/// Whether a camera that has given no good frame for `silent` is one to close
+/// and open again. By the time and not by the number of empty reads: a frame
+/// the driver marks as bad, and an EAGAIN, are empty reads that come at once.
+fn stalled(silent: Duration) -> bool {
+    silent >= STALLED_AFTER
+}
+
+/// How long to leave a camera before opening it again, the `stalls`th time
+/// running that it was open and sent nothing: twice as long each time.
+fn stall_wait(stalls: u32) -> Duration {
+    REOPEN_AFTER.saturating_mul(1 << stalls.saturating_sub(1).min(10)).min(STALL_WAIT_AT_MOST)
+}
+
 fn err_json(message: impl std::fmt::Display) -> String {
     serde_json::json!({ "error": message.to_string() }).to_string()
+}
+
+/// Answer one client line, over the settings it may change. `status` is the
+/// whole document, which only its caller can make.
+fn answer(line: &str, settings: &mut Settings, status: impl FnOnce() -> Status) -> String {
+    let mut parts = line.split_whitespace();
+    match parts.next().unwrap_or("") {
+        "status" => serde_json::to_string(&status()).unwrap_or_else(err_json),
+        "get" => serde_json::to_string(settings).unwrap_or_else(err_json),
+        "set" => {
+            let (Some(key), Some(value)) = (parts.next(), parts.next()) else {
+                return err_json("usage: set KEY VALUE");
+            };
+            match apply_set(settings, key, value) {
+                Ok(next) => {
+                    *settings = next;
+                    if let Err(e) = save_settings(settings) {
+                        // Applied but not remembered. Worth saying: the
+                        // slider will move and the setting will be gone
+                        // after a restart, and silence would make that a
+                        // mystery.
+                        return err_json(format!("set, but not saved: {e}"));
+                    }
+                    serde_json::to_string(settings).unwrap_or_else(err_json)
+                }
+                Err(e) => err_json(e),
+            }
+        }
+        "reset" => {
+            *settings = Settings::default();
+            if let Err(e) = save_settings(settings) {
+                return err_json(format!("reset, but not saved: {e}"));
+            }
+            serde_json::to_string(settings).unwrap_or_else(err_json)
+        }
+        "" => err_json("no command"),
+        other => err_json(format!("{other} is not a command. Try status, get, set or reset")),
+    }
 }
 
 // ── the video loop ───────────────────────────────────────────────────────────
@@ -223,6 +314,11 @@ struct Daemon {
     dropped: u64,
     error: Option<String>,
     next_reopen: Instant,
+    /// When the camera last gave a good frame, or was opened.
+    last_frame: Instant,
+    /// How many times running it was open and sent nothing. Not zero until a
+    /// frame comes, however often it has been opened since.
+    stalls: u32,
     /// The segmentation thread, when one is wanted and could be started.
     ///
     /// STARTED LAZILY AND STOPPED WHEN UNWANTED. Loading the model costs 60 ms
@@ -268,12 +364,27 @@ impl Daemon {
         };
 
         match cap.read(&mut self.raw, FRAME_TIMEOUT) {
-            Ok(true) => {}
-            Ok(false) => return false,
+            Ok(true) => {
+                self.last_frame = Instant::now();
+                self.stalls = 0;
+            }
+            Ok(false) => {
+                if stalled(self.last_frame.elapsed()) {
+                    self.stalls = self.stalls.saturating_add(1);
+                    let why = format!("{} stopped sending frames", self.camera_node.display());
+                    // Once for a camera that goes on doing it, and not each
+                    // time it is opened again.
+                    if self.stalls == 1 {
+                        journal::say(format_args!(
+                            "jayos-videod: {why}, so it is opened again until it sends one"
+                        ));
+                    }
+                    self.lose_camera(why, stall_wait(self.stalls));
+                }
+                return false;
+            }
             Err(e) => {
-                self.error = Some(format!("{}: {e}", self.camera_node.display()));
-                self.capture = None;
-                self.next_reopen = Instant::now() + REOPEN_AFTER;
+                self.lose_camera(format!("{}: {e}", self.camera_node.display()), REOPEN_AFTER);
                 return false;
             }
         }
@@ -308,6 +419,13 @@ impl Daemon {
             return false;
         }
         self.write_encoded()
+    }
+
+    /// Close the camera, say why, and try it again after `wait`.
+    fn lose_camera(&mut self, why: String, wait: Duration) {
+        self.error = Some(why);
+        self.capture = None;
+        self.next_reopen = Instant::now() + wait;
     }
 
     /// Start, stop and drain the segmentation thread.
@@ -396,7 +514,12 @@ impl Daemon {
                 Ok(()) => {
                     self.fps = c.rate();
                     self.capture = Some(c);
-                    self.error = None;
+                    self.last_frame = Instant::now();
+                    // One that stalled opened as well as this the last time:
+                    // a frame is what clears its error, in `write_encoded`.
+                    if self.stalls == 0 {
+                        self.error = None;
+                    }
                 }
                 // Closed again, and black published until a camera that fits
                 // comes back: the error says why.
@@ -408,46 +531,17 @@ impl Daemon {
 
     /// Answer one client line.
     fn dispatch(&mut self, line: &str) -> String {
-        let mut parts = line.split_whitespace();
-        match parts.next().unwrap_or("") {
-            "status" => serde_json::to_string(&self.status(0)).unwrap_or_else(err_json),
-            "get" => serde_json::to_string(&self.settings).unwrap_or_else(err_json),
-            "set" => {
-                let (Some(key), Some(value)) = (parts.next(), parts.next()) else {
-                    return err_json("usage: set KEY VALUE");
-                };
-                match apply_set(&self.settings, key, value) {
-                    Ok(next) => {
-                        self.settings = next;
-                        if let Err(e) = save_settings(&self.settings) {
-                            // Applied but not remembered. Worth saying: the
-                            // slider will move and the setting will be gone
-                            // after a restart, and silence would make that a
-                            // mystery.
-                            return err_json(format!("set, but not saved: {e}"));
-                        }
-                        serde_json::to_string(&self.settings).unwrap_or_else(err_json)
-                    }
-                    Err(e) => err_json(e),
-                }
-            }
-            "reset" => {
-                self.settings = Settings::default();
-                if let Err(e) = save_settings(&self.settings) {
-                    return err_json(format!("reset, but not saved: {e}"));
-                }
-                serde_json::to_string(&self.settings).unwrap_or_else(err_json)
-            }
-            "" => err_json("no command"),
-            other => err_json(format!("{other} is not a command. Try status, get, set or reset")),
-        }
+        let mut settings = self.settings.clone();
+        let reply = answer(line, &mut settings, || self.status(0));
+        self.settings = settings;
+        reply
     }
 
     fn status(&self, per_second: u32) -> Status {
         let fmt = self.capture.as_ref().map(|c| *c.format());
         Status {
             running: true,
-            streaming: self.capture.is_some(),
+            streaming: self.capture.is_some() && self.stalls == 0,
             camera: Some(self.camera_node.display().to_string()),
             output: Some(self.output.node().to_owned()),
             format: fmt.map(|f| fourcc_name(f.pixelformat)),
@@ -479,12 +573,34 @@ struct Plan {
     out_fourcc: u32,
 }
 
-fn plan(args: &Args) -> Result<Plan, String> {
+/// Why the daemon could not start.
+enum Blocked {
+    /// The camera is missing or will not open: plugged in, or let go of by
+    /// another program, it starts. Which one, where there was one to try.
+    Camera(Option<PathBuf>, String),
+    /// Anything else, which waiting does not mend.
+    Other(String),
+}
+
+impl Blocked {
+    fn why(self) -> String {
+        match self {
+            Blocked::Camera(_, why) | Blocked::Other(why) => why,
+        }
+    }
+}
+
+impl From<String> for Blocked {
+    fn from(why: String) -> Self {
+        Blocked::Other(why)
+    }
+}
+
+fn plan(args: &Args) -> Result<Plan, Blocked> {
     let want_camera = args.value_or_next("camera").map(|s| s.to_owned()).or_else(remembered_camera);
     let want_output = args.value_or_next("output").map(|s| s.to_owned());
     let choice = choose(Path::new(DEV_DIR), want_camera.as_deref(), want_output.as_deref());
 
-    let camera = choice.camera.ok_or(choice.why)?;
     let output = choice.output.ok_or_else(|| {
         "no v4l2loopback device to publish on. Is the module loaded? \
          `sudo modprobe v4l2loopback exclusive_caps=1 card_label=\"Arch Virtual Camera\"`"
@@ -499,12 +615,14 @@ fn plan(args: &Args) -> Result<Plan, String> {
             let w: u32 = w.trim().parse().map_err(|_| format!("{text} is not a size"))?;
             let h: u32 = h.trim().parse().map_err(|_| format!("{text} is not a size"))?;
             if !w.is_multiple_of(2) {
-                return Err(format!("{w} is an odd width, which 4:2:2 cannot carry"));
+                return Err(format!("{w} is an odd width, which 4:2:2 cannot carry").into());
             }
             (w, h)
         }
         None => (DEFAULT_WIDTH, DEFAULT_HEIGHT),
     };
+    // The camera last, since it is the one thing worth waiting for.
+    let camera = choice.camera.ok_or(Blocked::Camera(None, choice.why))?;
     Ok(Plan {
         camera,
         output,
@@ -518,7 +636,7 @@ fn plan(args: &Args) -> Result<Plan, String> {
     })
 }
 
-fn start(plan: &Plan) -> Result<Daemon, String> {
+fn start(plan: &Plan) -> Result<Daemon, Blocked> {
     let want = PixFormat {
         width: plan.width,
         height: plan.height,
@@ -529,10 +647,13 @@ fn start(plan: &Plan) -> Result<Daemon, String> {
         field: abi::field::NONE,
         ..Default::default()
     };
-    let capture = Capture::open(&plan.camera, &want, plan.fps)
-        .map_err(|e| format!("{}: {e}", plan.camera.display()))?;
+    let blocked = |why: String| {
+        Blocked::Camera(Some(plan.camera.clone()), format!("{}{why}", plan.camera.display()))
+    };
+    let capture =
+        Capture::open(&plan.camera, &want, plan.fps).map_err(|e| blocked(format!(": {e}")))?;
     let got = *capture.format();
-    readable(&got).map_err(|why| format!("{} {why}", plan.camera.display()))?;
+    readable(&got).map_err(|why| blocked(format!(" {why}")))?;
     // THE OUTPUT IS SIZED FROM WHAT THE CAMERA GAVE, not from what was asked
     // for. `S_FMT` returns the nearest thing the driver could do, and a
     // loopback device set to the requested size while the camera produces
@@ -559,6 +680,8 @@ fn start(plan: &Plan) -> Result<Daemon, String> {
         dropped: 0,
         error: None,
         next_reopen: Instant::now(),
+        last_frame: Instant::now(),
+        stalls: 0,
         output_failed: false,
         segmenter: None,
         segment_error: None,
@@ -566,24 +689,59 @@ fn start(plan: &Plan) -> Result<Daemon, String> {
     })
 }
 
+/// The daemon, once there is a camera to start it over; or why there cannot be.
+///
+/// It ended here, as for anything else it could not start with, and the unit
+/// gives up after five starts: a webcam plugged in, or let go of, a minute
+/// after the login was never used until somebody started the unit by hand. The
+/// settings are answered for meanwhile, so the page that asks is told what is
+/// being waited for rather than left to time out.
+fn wait_for_camera(args: &Args, rx: &Receiver<Command>) -> Result<Daemon, String> {
+    let mut settings = load_settings();
+    let mut said = String::new();
+    loop {
+        let (camera, why) = match plan(args).and_then(|plan| start(&plan)) {
+            Ok(daemon) => return Ok(daemon),
+            Err(Blocked::Other(why)) => return Err(why),
+            Err(Blocked::Camera(camera, why)) => (camera, why),
+        };
+        if why != said {
+            journal::say(format_args!("jayos-videod: waiting for the camera: {why}"));
+            said.clone_from(&why);
+        }
+        write_status(&Status::waiting(&settings, camera.as_deref(), &why));
+        let next = Instant::now() + REOPEN_AFTER;
+        while let Some(left) = next.checked_duration_since(Instant::now()) {
+            match rx.recv_timeout(left) {
+                Ok(cmd) => {
+                    let now = settings.clone();
+                    let reply = answer(&cmd.line, &mut settings, || {
+                        Status::waiting(&now, camera.as_deref(), &why)
+                    });
+                    let _ = cmd.reply.send(reply);
+                }
+                Err(RecvTimeoutError::Timeout) => break,
+                // No socket thread: nothing will ask, and the camera may come.
+                Err(RecvTimeoutError::Disconnected) => std::thread::sleep(left),
+            }
+        }
+    }
+}
+
 fn run(args: &Args, once: bool) -> ExitCode {
     let bound = match Bound::take() {
         Ok(b) => b,
         Err(e) => return emit::failure(e),
     };
-    let plan = match plan(args) {
-        Ok(p) => p,
-        Err(e) => return emit::failure(e),
-    };
-    let mut daemon = match start(&plan) {
-        Ok(d) => d,
-        Err(e) => return emit::failure(e),
-    };
-
     if once {
         // The self-test: one frame all the way through, and say what happened.
         // Enough to prove the module is loaded, the camera opens, the format
-        // was agreed and a consumer would see something.
+        // was agreed and a consumer would see something. It waits for no
+        // camera: what it is asked is whether there is one.
+        let mut daemon = match plan(args).and_then(|plan| start(&plan)) {
+            Ok(d) => d,
+            Err(blocked) => return emit::failure(blocked.why()),
+        };
         let deadline = Instant::now() + Duration::from_secs(5);
         while Instant::now() < deadline {
             if daemon.turn() {
@@ -615,6 +773,11 @@ fn run(args: &Args, once: bool) -> ExitCode {
     if let Err(why) = serving {
         return emit::failure(why);
     }
+
+    let mut daemon = match wait_for_camera(args, &rx) {
+        Ok(d) => d,
+        Err(why) => return emit::failure(why),
+    };
 
     let mut last_status = Instant::now();
     let mut since_status = 0u64;
@@ -733,6 +896,22 @@ mod tests {
         let why = fits(&format(abi::pix::YUYV, 65535, 65535), 1280, 720).unwrap_err();
         assert!(why.contains("a side"), "{why}");
         assert!(fits(&format(abi::pix::MJPG, 1280, 720), 1280, 720).is_err());
+    }
+
+    #[test]
+    fn a_camera_is_lost_by_how_long_it_has_sent_nothing() {
+        assert!(!stalled(Duration::ZERO));
+        // One wait that came back empty is a dark room.
+        assert!(!stalled(FRAME_TIMEOUT));
+        assert!(!stalled(FRAME_TIMEOUT * 2 - Duration::from_millis(1)));
+        assert!(stalled(FRAME_TIMEOUT * 2));
+    }
+
+    #[test]
+    fn a_camera_that_goes_on_stalling_is_left_longer_each_time_up_to_a_minute() {
+        let waits: Vec<u64> = (1..=7).map(|n| stall_wait(n).as_secs()).collect();
+        assert_eq!(waits, [2, 4, 8, 16, 32, 60, 60]);
+        assert_eq!(stall_wait(u32::MAX), STALL_WAIT_AT_MOST);
     }
 
     #[test]

@@ -56,6 +56,7 @@ says() { if grep -qF -- "$2" <<< "$3"; then pass "$1"; else
 rscode() { grep -vE '^[[:space:]]*//' "$1"; }
 # The recipe's array <name>=(...), one element a line, quotes dropped: makepkg
 # reads it as bash, and so does this, in a shell of its own.
+# shellcheck source=/dev/null
 recipe_array() { (source "$RECIPE" >/dev/null 2>&1; eval "printf '%s\n' \"\${$1[@]}\""); }
 
 # ── one version, three places ────────────────────────────────────────────────
@@ -101,7 +102,7 @@ echo "steps.sh package, against contract/files.txt"
 TREE="$WORK/tree"
 SRCDIR="$WORK/sources"
 mkdir -p "$TREE/target/release" "$SRCDIR"
-cp -r "$ROOT/packaging" "$ROOT/share" "$ROOT/contract" "$TREE/"
+cp -R "$ROOT/packaging" "$ROOT/share" "$ROOT/contract" "$TREE/"
 cp "$ROOT/LICENSE" "$ROOT/Cargo.toml" "$ROOT/VERSION" "$TREE/"
 for b in jayos-video jayos-videod; do
     printf '#!/bin/sh\nexit 0\n' > "$TREE/target/release/$b"
@@ -152,13 +153,13 @@ check "package with no sources directory: refused" "1" "$ST"
 
 # A source that is not the file pinned: refused by name, whatever makepkg
 # checked against a recipe whose hash was edited by hand.
-cp -r "$SRCDIR" "$WORK/sources-bad"
+cp -R "$SRCDIR" "$WORK/sources-bad"
 FIRST=$(awk 'NR == 1 { print $1 }' <<<"$PINS")
 printf 'another file\n' > "$WORK/sources-bad/$FIRST"
 OUT=$(bash "$TREE/packaging/steps.sh" package "$WORK/pkg-bad" "$WORK/sources-bad" 2>&1); ST=$?
 check "a source whose hash is not sources.txt's: refused" "1" "$ST"
 says "naming it" "$FIRST is " "$OUT"
-cp -r "$SRCDIR" "$WORK/sources-short"
+cp -R "$SRCDIR" "$WORK/sources-short"
 LAST=$(awk 'END { print $1 }' <<<"$PINS")
 mv "$WORK/sources-short/$LAST" "$WORK/sources-short/$LAST.gone"
 OUT=$(bash "$TREE/packaging/steps.sh" package "$WORK/pkg-short" "$WORK/sources-short" 2>&1); ST=$?
@@ -244,8 +245,8 @@ else
     LINKS=""
     for c in /usr/bin/curl /usr/bin/python3 /usr/bin/xmllint /usr/bin/ssh; do
         [[ -x "$c" ]] || continue
-        if readelf -d "$c" 2>/dev/null | sed -n 's/.*(NEEDED).*\[\(.*\)\]$/\1/p' \
-            | grep -qvxE 'libc\.so\.6|libm\.so\.6|libgcc_s\.so\.1|ld-linux-x86-64\.so\.2|ld-linux-aarch64\.so\.1'; then
+        if grep -qvxE 'libc\.so\.6|libm\.so\.6|libgcc_s\.so\.1|ld-linux-x86-64\.so\.2|ld-linux-aarch64\.so\.1' \
+            < <(readelf -d "$c" 2>/dev/null | sed -n 's/.*(NEEDED).*\[\(.*\)\]$/\1/p'); then
             LINKS=$c
             break
         fi
@@ -323,7 +324,7 @@ check "prepare, build, check and package call fetch, build, check and package <p
     "fetch|build|check|package $WORK/pkgdir $WORK/src" "$(paste -sd'|' "$WORK/steps.calls")"
 check "every verb it calls is one contract/steps.txt lists" "" \
     "$(cut -d' ' -f1 "$WORK/steps.calls" | while IFS= read -r v; do
-        grep -vE '^#' "$ROOT/contract/steps.txt" | cut -d' ' -f1 | grep -qxF "$v" || echo "$v"; done)"
+        grep -qxF "$v" < <(grep -vE '^#' "$ROOT/contract/steps.txt" | cut -d' ' -f1) || echo "$v"; done)"
 check "depends: the binaries' libraries, systemd for the unit and modules-load, kmod for the install file" \
     "glibc gcc-libs systemd kmod" "$(recipe_array depends | paste -sd' ' -)"
 check "optdepends: the virtual camera's module" "v4l2loopback-dkms" \
