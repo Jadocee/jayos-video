@@ -248,8 +248,8 @@ if [[ -x "$DAEMON" ]] && command -v jq >/dev/null 2>&1; then
         [[ "$(jq -r '.running' <<<"$out" 2>/dev/null)" == true ]] && break
         sleep 0.1
     done
-    check "with no camera the daemon runs, streams nothing and says which camera" "true|false|yes" \
-        "$(jq -r --arg c "$GONE" '[.running, .streaming, (if (.error // "" | startswith($c + ": ")) then "yes" else .error end)] | map(tostring) | join("|")' <<<"$out")"
+    check "with no camera the daemon runs, streams nothing and says which camera" "true|false|$GONE|yes" \
+        "$(jq -r --arg c "$GONE" '[.running, .streaming, .camera, (if (.error // "" | startswith($c + ": ")) then "yes" else .error end)] | map(tostring) | join("|")' <<<"$out")"
     out=$("${alone[@]}" "$BIN" set blur 40 2>/dev/null)
     check "an effect set meanwhile is taken, and kept in its file" "40|40" \
         "$(jq -r '.blur' <<<"$out")|$(jq -r '.blur' "$WORK/home/.local/state/quickshell/video/effects.json" 2>/dev/null)"

@@ -137,12 +137,14 @@ struct Status {
 }
 
 impl Status {
-    /// Before there is a camera to start over.
-    fn waiting(settings: &Settings, why: &str) -> Status {
+    /// Before there is a camera to start over. `camera` is the one that would
+    /// not open, where there is one. Named, a page that shows a preview knows
+    /// this is waiting for the same camera, and lets go of it.
+    fn waiting(settings: &Settings, camera: Option<&Path>, why: &str) -> Status {
         Status {
             running: true,
             streaming: false,
-            camera: None,
+            camera: camera.map(|path| path.display().to_string()),
             output: None,
             format: None,
             width: None,
@@ -574,8 +576,8 @@ struct Plan {
 /// Why the daemon could not start.
 enum Blocked {
     /// The camera is missing or will not open: plugged in, or let go of by
-    /// another program, it starts.
-    Camera(String),
+    /// another program, it starts. Which one, where there was one to try.
+    Camera(Option<PathBuf>, String),
     /// Anything else, which waiting does not mend.
     Other(String),
 }
@@ -583,7 +585,7 @@ enum Blocked {
 impl Blocked {
     fn why(self) -> String {
         match self {
-            Blocked::Camera(why) | Blocked::Other(why) => why,
+            Blocked::Camera(_, why) | Blocked::Other(why) => why,
         }
     }
 }
@@ -620,7 +622,7 @@ fn plan(args: &Args) -> Result<Plan, Blocked> {
         None => (DEFAULT_WIDTH, DEFAULT_HEIGHT),
     };
     // The camera last, since it is the one thing worth waiting for.
-    let camera = choice.camera.ok_or(Blocked::Camera(choice.why))?;
+    let camera = choice.camera.ok_or(Blocked::Camera(None, choice.why))?;
     Ok(Plan {
         camera,
         output,
@@ -645,10 +647,13 @@ fn start(plan: &Plan) -> Result<Daemon, Blocked> {
         field: abi::field::NONE,
         ..Default::default()
     };
-    let capture = Capture::open(&plan.camera, &want, plan.fps)
-        .map_err(|e| Blocked::Camera(format!("{}: {e}", plan.camera.display())))?;
+    let blocked = |why: String| {
+        Blocked::Camera(Some(plan.camera.clone()), format!("{}{why}", plan.camera.display()))
+    };
+    let capture =
+        Capture::open(&plan.camera, &want, plan.fps).map_err(|e| blocked(format!(": {e}")))?;
     let got = *capture.format();
-    readable(&got).map_err(|why| Blocked::Camera(format!("{} {why}", plan.camera.display())))?;
+    readable(&got).map_err(|why| blocked(format!(" {why}")))?;
     // THE OUTPUT IS SIZED FROM WHAT THE CAMERA GAVE, not from what was asked
     // for. `S_FMT` returns the nearest thing the driver could do, and a
     // loopback device set to the requested size while the camera produces
@@ -695,22 +700,24 @@ fn wait_for_camera(args: &Args, rx: &Receiver<Command>) -> Result<Daemon, String
     let mut settings = load_settings();
     let mut said = String::new();
     loop {
-        let why = match plan(args).and_then(|plan| start(&plan)) {
+        let (camera, why) = match plan(args).and_then(|plan| start(&plan)) {
             Ok(daemon) => return Ok(daemon),
             Err(Blocked::Other(why)) => return Err(why),
-            Err(Blocked::Camera(why)) => why,
+            Err(Blocked::Camera(camera, why)) => (camera, why),
         };
         if why != said {
             journal::say(format_args!("jayos-videod: waiting for the camera: {why}"));
             said.clone_from(&why);
         }
-        write_status(&Status::waiting(&settings, &why));
+        write_status(&Status::waiting(&settings, camera.as_deref(), &why));
         let next = Instant::now() + REOPEN_AFTER;
         while let Some(left) = next.checked_duration_since(Instant::now()) {
             match rx.recv_timeout(left) {
                 Ok(cmd) => {
                     let now = settings.clone();
-                    let reply = answer(&cmd.line, &mut settings, || Status::waiting(&now, &why));
+                    let reply = answer(&cmd.line, &mut settings, || {
+                        Status::waiting(&now, camera.as_deref(), &why)
+                    });
                     let _ = cmd.reply.send(reply);
                 }
                 Err(RecvTimeoutError::Timeout) => break,

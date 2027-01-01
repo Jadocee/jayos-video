@@ -163,7 +163,9 @@ with the reason in the status.
 **A camera that is not there is waited for.** One missing when the daemon
 starts, or held by another program, is looked for every two seconds, with the
 reason in the status and once in the journal, and the settings answered for
-meanwhile. The daemon ended there, and after five starts its unit gave up, so
+meanwhile. The status names the camera that would not open, as it does one
+that was lost, so that JayOS's preview lets go of the camera it is waiting
+for. The daemon ended there, and after five starts its unit gave up, so
 a webcam plugged in a minute after the login was never used. A missing
 loopback device and a wrong argument still end it at once, since waiting mends
 neither, and `once` waits for nothing. There is no virtual camera to choose
@@ -583,8 +585,8 @@ nothing; the pinning line and the socket's line each put back to `eprintln!`;
 the thread's handle `expect`ed; `thread::spawn` put back; no thread started;
 and `run()` `expect`ing the thread. The eleventh, `run()` discarding the
 thread's error with `let _`, failed none, since `run()` needed a camera to
-reach that line then; a result left unused there instead is refused by the check's
-Clippy, as tried.
+reach that line then; a result left unused there instead is refused by the
+check's Clippy, as tried.
 
 And for the camera waited for and the one that stops sending: unit tests of
 when a camera counts as stalled and of each wait before it is opened again,
